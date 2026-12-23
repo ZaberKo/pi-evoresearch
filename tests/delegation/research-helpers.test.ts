@@ -117,7 +117,9 @@ it.each([
             tool("custom_write"),
           ];
     const unbind = bindRuntime(cwd, { queryTools: queries });
-    let requests = 0;
+    const requests: number[] = [];
+    const queue = new LLMQueue(1);
+    const scheduler = new LLMRequestHandler(queue.openSource(role), 30000);
     try {
       const runtime = await createContextRuntime(agentDir, fake.provider);
       const handle = await withRuntimeScope(cwd, () =>
@@ -141,12 +143,11 @@ it.each([
               }[role],
             ),
           ],
-          wrapModelStream:
-            (native) =>
-            (...args) => {
-              requests++;
+          wrapModelStream: (native, order = 0) =>
+            scheduler.wrapStream((...args) => {
+              requests.push(order);
               return native(...args);
-            },
+            }, order),
         }),
       );
       try {
@@ -186,7 +187,8 @@ it.each([
             }[role],
           );
         }
-        expect(requests).toBe(3);
+        expect(requests).toEqual([0, 1, 0]);
+        expect(queue.counts()).toEqual({ active: 0, queued: 0 });
         expect(activity.count()).toBe(0);
         const own = sessionUsage(
           handle.manager.getSessionId(),

@@ -28,6 +28,8 @@ export interface Info {
   cwd: string;
   model: string;
   effort: string;
+  /** Stable across follow-ups. Older saved sessions lack this field. */
+  creation_order?: number;
   started: number;
   ended?: number;
   result?: string;
@@ -41,6 +43,8 @@ export interface Delivery {
   kind: "message" | "completion";
 }
 export interface ChildInput {
+  /** One-based spawn order across the entire delegation tree. */
+  creationOrder: number;
   cwd: string;
   manager: SessionManager;
   tools: string[];

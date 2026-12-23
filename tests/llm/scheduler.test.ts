@@ -1,3 +1,4 @@
+import { LLMCoordinator } from "../../src/llm/coordinator.js";
 import { LLMQueue } from "../../src/llm/queue.js";
 import {
   createAssistantMessageEventStream,
@@ -207,37 +208,97 @@ describe("real LLM stream leases", () => {
     expect(await waiting).toBe(true);
     first.release("two");
   });
+  it("prioritizes roles, rotates peers and serves newer helpers first with one slot", async () => {
+    const coordinator = new LLMCoordinator(1);
+    const bind = (role: "researcher" | "worker" | "reviewer") =>
+      coordinator.bindRole(
+        role,
+        new AbortController().signal,
+        () => true,
+        async () => {
+          throw new Error("Unexpected business request");
+        },
+      );
+    const research = bind("researcher");
+    const a = bind("worker");
+    const b = bind("worker");
+    const review = bind("reviewer");
+    await research.submit("active", "llm_acquire", {});
+    const order: string[] = [];
+    const submit = async (source: typeof a, id: string, subagentOrder = 0) => {
+      expect(await source.submit(id, "llm_acquire", { subagentOrder })).toBe(
+        true,
+      );
+      order.push(id);
+      await source.submit(id, "llm_release", {});
+    };
+    const requests = [
+      submit(research, "research-helper", 10),
+      submit(a, "a"),
+      submit(a, "a-new", 2),
+      submit(a, "a-old", 1),
+      submit(b, "b"),
+      submit(review, "review"),
+      submit(review, "review-helper", 1),
+      submit(a, "a-new-summary", 2),
+    ];
+    expect(coordinator.counts()).toEqual({
+      active: 1,
+      queued: requests.length,
+    });
+    await research.submit("active", "llm_release", {});
+    await Promise.all(requests);
+    expect(order).toEqual([
+      "review-helper",
+      "review",
+      "a-new",
+      "b",
+      "a-new-summary",
+      "a-old",
+      "a",
+      "research-helper",
+    ]);
+    expect(coordinator.counts()).toEqual({ active: 0, queued: 0 });
+  });
+
   it("round-robins sources within a research while keeping each source FIFO", async () => {
     const queue = new LLMQueue(1);
 
-    const researcher = new LLMRequestHandler(queue.openSource(), 30000),
-      worker = new LLMRequestHandler(queue.openSource(), 30000);
-    const release = await researcher.acquire();
+    const firstWorker = new LLMRequestHandler(
+        queue.openSource("worker"),
+        30000,
+      ),
+      secondWorker = new LLMRequestHandler(queue.openSource("worker"), 30000);
+    const release = await firstWorker.acquire();
     const order: string[] = [];
-    const first = researcher.acquire().then((release) => {
-      order.push("researcher-first");
+    const first = firstWorker.acquire().then((release) => {
+      order.push("firstWorker-first");
       return release;
     });
     await waitFor(() => queue.counts().queued === 1);
-    const second = researcher.acquire().then((release) => {
-      order.push("researcher-second");
+    const second = firstWorker.acquire().then((release) => {
+      order.push("firstWorker-second");
       return release;
     });
     await waitFor(() => queue.counts().queued === 2);
-    const other = worker.acquire().then((release) => {
-      order.push("worker");
+    const other = secondWorker.acquire().then((release) => {
+      order.push("secondWorker");
       return release;
     });
     await waitFor(() => queue.counts().queued === 3);
     release();
     const releaseOther = await other;
-    expect(order).toEqual(["worker"]);
+    expect(order).toEqual(["secondWorker"]);
     releaseOther();
     const releaseFirst = await first;
-    expect(order).toEqual(["worker", "researcher-first"]);
+    expect(order).toEqual(["secondWorker", "firstWorker-first"]);
     releaseFirst();
     const releaseSecond = await second;
-    expect(order).toEqual(["worker", "researcher-first", "researcher-second"]);
+    expect(order).toEqual([
+      "secondWorker",
+      "firstWorker-first",
+      "firstWorker-second",
+    ]);
     releaseSecond();
   });
   it("keeps occupancy until transport settles after request timeout", async () => {

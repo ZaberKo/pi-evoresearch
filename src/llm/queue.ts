@@ -1,14 +1,23 @@
+import type { Role } from "../protocol/index.js";
+
+const priority: Record<Role, number> = {
+  researcher: 0,
+  worker: 1,
+  reviewer: 2,
+};
+
 /** Each Agent launch owns one source, shared by its dialogue and summaries. */
 export interface LLMSlots {
   /** False means the source was suspended. Recheck the model gate before retrying. */
-  acquire(id: string): Promise<boolean>;
+  acquire(id: string, subagentOrder?: number): Promise<boolean>;
   release(id: string): void | Promise<void>;
 }
 
 type Waiting = (granted: boolean) => void;
 
 interface Source {
-  pending: Map<string, Waiting>;
+  priority: number;
+  pending: Map<string, { subagentOrder: number; grant: Waiting }>;
   active: Set<string>;
   lastServed: number;
 }
@@ -29,24 +38,38 @@ export class LLMQueue {
 
   private drain() {
     while (this.limit === null || this.active < this.limit) {
-      // Set order breaks ties by arrival. Each source's Map is FIFO.
+      // Strict role priority. Rotate among peers, breaking ties by arrival.
       let next: Source | undefined;
       for (const source of this.waiting)
-        if (!next || source.lastServed < next.lastServed) next = source;
+        if (
+          !next ||
+          source.priority > next.priority ||
+          (source.priority === next.priority &&
+            source.lastServed < next.lastServed)
+        )
+          next = source;
       if (!next) return;
-      const [id, grant] = next.pending.entries().next().value!;
+      // Newer subagents first, then the role itself (0). Preserve FIFO
+      // within one session, even when a summary is also waiting.
+      let [id, request] = next.pending.entries().next().value!;
+      for (const [key, candidate] of next.pending) {
+        if (candidate.subagentOrder > request.subagentOrder) {
+          id = key;
+          request = candidate;
+        }
+      }
       next.pending.delete(id);
       if (!next.pending.size) this.waiting.delete(next);
       next.lastServed = ++this.sequence;
       next.active.add(id);
       this.active++;
-      grant(true);
+      request.grant(true);
     }
   }
 
   private defer(source: Source) {
     this.waiting.delete(source);
-    for (const resolve of source.pending.values()) resolve(false);
+    for (const { grant } of source.pending.values()) grant(false);
     source.pending.clear();
   }
 
@@ -54,20 +77,21 @@ export class LLMQueue {
     for (const source of this.waiting) this.defer(source);
   }
 
-  openSource() {
+  openSource(role: Role = "researcher") {
     const source: Source = {
+      priority: priority[role],
       pending: new Map(),
       active: new Set(),
       lastServed: 0,
     };
     let closed = false;
     return {
-      acquire: (id: string) =>
+      acquire: (id: string, subagentOrder = 0) =>
         new Promise<boolean>((resolve, reject) => {
           if (closed) return reject(new Error("LLM request owner exited"));
           if (source.active.has(id) || source.pending.has(id))
             return reject(new Error("Duplicate LLM request ID"));
-          source.pending.set(id, resolve);
+          source.pending.set(id, { subagentOrder, grant: resolve });
           this.waiting.add(source);
           this.drain();
         }),
@@ -76,7 +100,7 @@ export class LLMQueue {
         if (pending) {
           source.pending.delete(id);
           if (!source.pending.size) this.waiting.delete(source);
-          pending(false);
+          pending.grant(false);
         } else if (source.active.delete(id)) {
           this.active--;
           this.drain();

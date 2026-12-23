@@ -1,3 +1,4 @@
+import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { readFileSync, realpathSync } from "node:fs";
 import {
   createAgentSessionFromServices,
@@ -88,6 +89,9 @@ export function subagentsExtension(host: Host) {
         throw new Error(
           "Worker subagents must run inside their owning Worker's worktree.",
         );
+      const wrapChildStream = wrapModelStream
+        ? (request: StreamFn) => wrapModelStream(request, input.creationOrder)
+        : undefined;
       const compactionErrors = new CompactionErrors(manager, host.signal);
       let session: AgentSession;
       const background = binding?.background?.();
@@ -108,7 +112,7 @@ export function subagentsExtension(host: Host) {
             manager,
             runtime: modelRuntime,
             session: () => session,
-            wrapModelStream,
+            wrapModelStream: wrapChildStream,
             signal: host.signal,
             onError: compactionErrors.record,
           }),
@@ -132,8 +136,8 @@ export function subagentsExtension(host: Host) {
           ...(tools.some((name) => name.startsWith("mcp__")) ? [] : ["mcp__*"]),
         ],
       }));
-      if (wrapModelStream)
-        session.agent.streamFunction = wrapModelStream(
+      if (wrapChildStream)
+        session.agent.streamFunction = wrapChildStream(
           session.agent.streamFunction.bind(session.agent),
         );
       return session;

@@ -148,7 +148,7 @@ runner 的注册、会话发布、活动状态、消息确认和角色结束等�
 
 Supervisor 首次调度时检查历史角色，之后只跟进退出后仍需确认进程清理或补记审查结果的角色。每次复查都从数据库读取该角色的当前记录。Worker 调度按状态查询 ID，按创建时间和 ID 排序，实际处理前再确认状态。
 
-Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent 启动绑定到一个独立的请求来源，[queue.ts](../../src/llm/queue.ts) 负责并发限制和排队顺序。Runner 的 [request.ts](../../src/llm/request.ts) 负责单次模型请求的超时、取消和名额归还。双方通过 [admission.ts](../../src/llm/admission.ts) 判断研究和角色的当前状态是否允许发起请求。Researcher、Worker、Reviewer 及其子 Agent 通过所属角色的 JSON-RPC 通道为对话和摘要申请名额。名额满时请求等待回复，空位优先给最久未获放行的角色实例，同一实例内按申请顺序放行。Pi 原生模型运行时负责模型路由和认证，插件自行发起的请求由插件管理。
+Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent 启动绑定到一个独立的请求来源，[queue.ts](../../src/llm/queue.ts) 负责并发限制和排队顺序。Runner 的 [request.ts](../../src/llm/request.ts) 负责单次模型请求的超时、取消和名额归还。双方通过 [admission.ts](../../src/llm/admission.ts) 判断研究和角色的当前状态是否允许发起请求。Researcher、Worker、Reviewer 及其子 Agent 通过所属角色的 JSON-RPC 通道为对话和摘要申请名额。名额满时请求排队。空位优先给 Reviewer，再给 Worker，最后给 Researcher。同级实例轮流使用名额。每个实例先处理最近创建的子 Agent，再处理更早的子 Agent，最后处理自身请求。Pi 原生模型运行时负责模型路由和认证，插件自行发起的请求由插件管理。
 
 暂停时，尚在排队的请求退回角色等待恢复，已经发出的请求可以继续。角色收到名额后会再次检查研究和角色状态。传输结束后角色归还名额，进程退出时 Supervisor 清除该实例的所有排队和占用记录。SQLite 保存研究和角色状态，排队顺序与名额占用只保留在内存中。
 

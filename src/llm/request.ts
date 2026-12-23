@@ -77,7 +77,7 @@ export class LLMRequestHandler {
     };
   }
 
-  async acquire(caller?: AbortSignal) {
+  async acquire(caller?: AbortSignal, subagentOrder = 0) {
     const signal = AbortSignal.any([
       this.health.signal,
       ...(caller ? [caller] : []),
@@ -109,7 +109,7 @@ export class LLMRequestHandler {
       let granted: boolean;
       try {
         granted = await Promise.race([
-          this.slots.acquire(requestId),
+          this.slots.acquire(requestId, subagentOrder),
           cancelled,
         ]);
         if (typeof granted !== "boolean")
@@ -137,7 +137,7 @@ export class LLMRequestHandler {
   }
 
   /** Apply research admission only to an explicitly owned model stream. */
-  wrapStream = (request: StreamFn) => {
+  wrapStream = (request: StreamFn, subagentOrder = 0) => {
     return (...[model, context, options]: Parameters<StreamFn>) => {
       const stream = createAssistantMessageEventStream();
       let releaseStarted = false;
@@ -202,7 +202,7 @@ export class LLMRequestHandler {
           | undefined;
         const failures: unknown[] = [];
         try {
-          release = await this.acquire(options?.signal);
+          release = await this.acquire(options?.signal, subagentOrder);
           releaseStarted = true;
           const controller = new AbortController();
           const signal = AbortSignal.any([

@@ -268,8 +268,13 @@ async function runRoleWithStore(
     }));
   const modelRequests = new LLMRequestHandler(
     {
-      acquire: (requestId) =>
-        rpc<boolean>("llm_acquire", {}, requestId, finalRecordsSignal),
+      acquire: (requestId, subagentOrder) =>
+        rpc<boolean>(
+          "llm_acquire",
+          { subagentOrder },
+          requestId,
+          finalRecordsSignal,
+        ),
       // A cancelled caller must still be able to return an occupied slot.
       release: (requestId) =>
         rpc<void>("llm_release", {}, requestId, finalRecordsSignal),

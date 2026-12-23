@@ -95,7 +95,7 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 [rpc](../../tests/runner/rpc.test.ts) 使用真实子进程验证双向 JSON-RPC、错误码传递和断线处理，并检查等待与取消行为。[operation-queue](../../tests/supervisor/operation-queue.test.ts) 验证实验排队顺序、重复请求和退出时的处理。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。
 
-[scheduler](../../tests/llm/scheduler.test.ts) 区分正常响应取消的传输与取消后仍未结束的传输；后者触发角色关闭但不提前释放请求槽，前者允许后续重试。还检查不同角色的轮转顺序、同一角色的先进先出顺序、暂停、取消与放行同时发生，以及角色退出后的名额回收。
+[scheduler](../../tests/llm/scheduler.test.ts) 区分正常响应取消的传输与取消后仍未结束的传输；后者触发角色关闭但不提前释放请求槽，前者允许后续重试。还检查角色优先级、同级实例轮转、子 Agent 的创建顺序、同一会话先进先出、暂停、取消与放行同时发生，以及角色退出后的名额回收。
 
 [shutdown](../../tests/llm/shutdown.test.ts) 通过真实 Pi 重试入口模拟向 Supervisor 申请和归还名额时的通信故障。归还失败后停止重试和后续准入，取消同一调度器的排队及在途请求，保留已返回的内容、原始 provider 错误和计费用量。正常 API 错误及调用者取消不会触发调度基础设施失败通知。
 

@@ -420,6 +420,7 @@ export class Supervisor {
       reviewRequestId: requestId,
     };
     const requests = this.llm.bindRole(
+      role,
       controller.signal,
       () => {
         this.requireOpen();

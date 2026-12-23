@@ -81,7 +81,7 @@ export interface ResearchSessionOptions {
   ) => void | Promise<void>;
   customTools?: ToolDefinition[];
   /** Wrap the conversation and summary requests explicitly owned by this role. */
-  wrapModelStream?: (request: StreamFn) => StreamFn;
+  wrapModelStream?: (request: StreamFn, subagentOrder?: number) => StreamFn;
   /** Framework context for the next input after refresh or ordinary compact. */
   continuationPrompt?: () => string | Promise<string>;
   summarize?: Summarize;

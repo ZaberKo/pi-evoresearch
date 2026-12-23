@@ -30,7 +30,7 @@ function resolveModel(parent: Sender, value: string | undefined) {
 export function prepare(
   parent: Sender,
   task: Pick<Spawn, "agent_type" | "model" | "effort">,
-): Omit<ChildInput, "cwd" | "manager" | "extensionFactory"> {
+): Omit<ChildInput, "creationOrder" | "cwd" | "manager" | "extensionFactory"> {
   const name = task.agent_type ?? "general";
   const fork = name === "fork";
   const agent = fork

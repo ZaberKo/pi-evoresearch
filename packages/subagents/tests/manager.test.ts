@@ -195,6 +195,7 @@ it("uses independent child sessions and redelivers a pending result only to the 
   expect(loaded.rootId).toBe(manager.rootId);
   expect(loaded.all()[0]).toMatchObject({
     id: info.id,
+    creation_order: 1,
     status: "idle",
     result: "done",
   });
@@ -238,6 +239,8 @@ it.each([true, false])(
     await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("third"));
     expect(manager.all()[0]?.session_id).toBe(child.session_id);
     expect(sessions[1]?.manager.getSessionId()).toBe(child.session_id);
+    expect(sessions[0]?.creationOrder).toBe(1);
+    expect(sessions[1]?.creationOrder).toBe(1);
   },
 );
 
@@ -378,6 +381,8 @@ it("drains a nested result before returning the outer completion", async () => {
   await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("outer final"));
   const children = manager.status(outer.id);
   expect(children).toHaveLength(1);
+  expect(outer.creation_order).toBe(1);
+  expect(children[0]!.creation_order).toBe(2);
   for (const id of [outer.id, children[0]!.id])
     expect(JSON.stringify(manager.entries(id))).toContain(
       root.options.taskContext,

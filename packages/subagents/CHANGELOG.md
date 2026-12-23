@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Expose each subagent’s creation order to the host scheduler and preserve it across follow-ups and session resumes.
 - In full screen, show each task on one row with its status icon, title, type, ID and elapsed time, and count tasks in every state.
 - Mute the titles of idle and stopped tasks.
 - Size the columns below the editor to their content, so titles are no longer shortened while space is free.

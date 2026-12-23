@@ -1,3 +1,4 @@
+import type { Role } from "../protocol/index.js";
 import type { Submit } from "../runner/rpc.js";
 import { LLMQueue } from "./queue.js";
 
@@ -17,8 +18,13 @@ export class LLMCoordinator {
     this.queue.suspend();
   }
 
-  bindRole(signal: AbortSignal, canRequest: () => boolean, forward: Submit) {
-    const slots = this.queue.openSource();
+  bindRole(
+    role: Role,
+    signal: AbortSignal,
+    canRequest: () => boolean,
+    forward: Submit,
+  ) {
+    const slots = this.queue.openSource(role);
     signal.addEventListener("abort", slots.suspend, { once: true });
 
     const submit: Submit = async (id, method, args) => {
@@ -27,7 +33,8 @@ export class LLMCoordinator {
       if (method === "llm_release") return slots.release(id);
       if (method === "llm_acquire") {
         signal.throwIfAborted();
-        return canRequest() ? slots.acquire(id) : false;
+        const { subagentOrder } = args as { subagentOrder?: number };
+        return canRequest() ? slots.acquire(id, subagentOrder) : false;
       }
       const result = await forward(id, method, args);
       if (method === "api_error") slots.suspend();

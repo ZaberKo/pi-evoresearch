@@ -73,11 +73,19 @@ export class Manager implements AgentManager {
   private readonly memory = new Map<string, SessionManager>();
   private readonly mailbox: Mailbox;
   private closing = false;
+  private lastCreated = 0;
 
   constructor(sender: Sender) {
     const saved = records.restore(sender.ctx);
     this.rootId = saved.rootId;
-    for (const agent of saved.agents) this.agents.set(agent.id, agent);
+    // Restoration walks the tree depth-first. Older records without a rank
+    // predate every ranked child, even if we encounter them later in the tree.
+    let legacyOrder = 0;
+    for (const agent of saved.agents) {
+      agent.creation_order ??= ++legacyOrder;
+      this.lastCreated = Math.max(this.lastCreated, agent.creation_order);
+      this.agents.set(agent.id, agent);
+    }
     this.mailbox = new Mailbox(saved.pending);
     this.attach(sender);
   }
@@ -196,6 +204,7 @@ export class Manager implements AgentManager {
       cwd: parent.ctx.cwd,
       model: plan.model.provider + "/" + plan.model.id,
       effort: plan.thinkingLevel,
+      creation_order: ++this.lastCreated,
       started: Date.now(),
       tokens: 0,
     };
@@ -252,6 +261,7 @@ export class Manager implements AgentManager {
       ...plan,
       cwd: info.cwd,
       manager: run.log,
+      creationOrder: info.creation_order!,
       extensionFactory: async (pi) => {
         // Tools activated later by extensions or tool_search must respect the
         // same parent and Markdown restrictions as the initial loadout.
