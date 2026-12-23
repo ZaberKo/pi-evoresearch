@@ -1,6 +1,6 @@
 # Background Bash for Pi
 
-## [Unreleased]
+## [0.1.1]
 
 - State in the `background_bash` description that command output is written only to the log.
 - Explain how to find task IDs when a task is unknown, and use clearer wording when the session is closing.

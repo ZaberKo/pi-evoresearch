@@ -1,6 +1,6 @@
 # EvoResearch
 
-## [Unreleased]
+## [0.1.1]
 
 - Deliver final Worker notifications after the Worker and its Reviewers release their slot. Report unconfirmed cleanup separately so the Researcher can alert the user.
 - Prioritize queued Reviewer requests over Workers and Workers over the Researcher. Rotate among peers and serve newer subagents before older ones and their parent.

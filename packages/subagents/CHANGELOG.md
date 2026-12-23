@@ -1,6 +1,6 @@
 # Subagents for Pi
 
-## [Unreleased]
+## [0.1.1]
 
 - Expose each subagent’s creation order to the host scheduler and preserve it across follow-ups and session resumes.
 - In full screen, show each task on one row with its status icon, title, type, ID and elapsed time, and count tasks in every state.
