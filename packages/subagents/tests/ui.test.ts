@@ -19,6 +19,7 @@ import {
 import { expect, it, vi, onTestFinished } from "vitest";
 import { Conversation, Transcript } from "../src/conversation.js";
 import { registerPanel } from "../src/dock.js";
+import { fit, highlight } from "../src/presentation.js";
 import { showAgents } from "../src/ui.js";
 import { previewTasks } from "./fixtures/tasks.js";
 
@@ -94,9 +95,9 @@ it("follows new messages only while reading the end of the conversation", () => 
   message("fourth");
   expect(render()).toContain("fourth");
   panel.scroll(-1);
-  expect(panel.following).toBe(false);
+  expect(panel.view.isFollowingEnd).toBe(false);
   panel.render(manager, agent, tui, 50, 100);
-  expect(panel.following).toBe(true);
+  expect(panel.view.isFollowingEnd).toBe(true);
   message("fifth");
   expect(render()).toContain("fifth");
 });
@@ -156,14 +157,17 @@ it("requires explicit stop scope and preserves unrelated inactive sessions", asy
   const { panel, manager, stop, key, view } = await open();
   try {
     expect(view(105)).toContain(
-      "[↑↓] Select   [PgUp/PgDn] Page   [Enter] Read   [S] Stop selected or all   [Esc] Back",
+      "[↑↓] Select   [PgUp/PgDn] Page   [Enter] Read   [S] Stop…   [Esc] Back",
     );
     key(" ");
     key("a");
     expect(view()).not.toContain("Confirm");
     key("s");
     expect(view()).toContain("› Cancel");
-    expect(view()).toContain("Stop a7xm2q and 2 subtasks");
+    expect(view()).toContain("─ Stop tasks ─");
+    expect(view()).toContain(
+      "Stop a7xm2q and 2 subtasks  Fix duplicate cache writes",
+    );
     key("\r");
     key("s");
     key("\x1b[B");
@@ -229,7 +233,7 @@ it("presents one result heading and preserves unrecognized message content", () 
 });
 
 function previewDock(history = false) {
-  const api = { registerCommand: vi.fn() };
+  const api = { registerCommand: vi.fn(), getSettings: () => ({}) };
   const manager = previewTasks(history);
   const panel = registerPanel(api as unknown as ExtensionAPI);
   const command = api.registerCommand.mock.calls[0]![1].handler;
@@ -392,23 +396,23 @@ it("leaves page keys to Pi until full screen and pages through the entire tree",
   try {
     toggle();
     expect(render()).toContain("1–9/72");
-    expect(render()).toMatch(/› Fix duplicate cache writes/);
+    expect(render()).toMatch(/› ● Fix duplicate cache writes/);
     for (const key of ["\x1b[6~", "\x1b[5~"])
       expect(input(key)).toBeUndefined();
-    expect(render()).toMatch(/› Fix duplicate cache writes/);
+    expect(render()).toMatch(/› ● Fix duplicate cache writes/);
     for (let i = 0; i < 9; i++) input("\x1b[B");
     expect(render()).toContain("2–10/72");
     expect(render(132)).toMatch(/gpt-6\.2-sol +medium/);
     screen.terminal.rows = 12;
     expect(render(65)).toContain("8–10/72");
     screen.terminal.rows = 36;
-    expect(render(132)).toContain("› Check key normalization");
+    expect(render(132)).toContain("› ✓ Check key normalization");
     input("\r");
     const panel = full();
     const view = () => panel.render(132).join("\n");
     expect(view()).toContain("10/72");
     panel.handleInput!("\x1b[6~");
-    expect(view()).toContain("26/72");
+    expect(view()).toContain("42/72");
     panel.handleInput!("\x1b[5~");
     expect(view()).toContain("10/72");
     for (let i = 0; i < 5; i++) panel.handleInput!("\x1b[6~");
@@ -419,21 +423,176 @@ it("leaves page keys to Pi until full screen and pages through the entire tree",
     widget.dispose();
   }
 });
-it("continues tree guides through metadata and spacing", async () => {
-  const { terminal, panel, view } = await open();
+it("uses the same single-row layout for short and long trees", async () => {
+  for (const history of [false, true]) {
+    const { toggle, render, input, widget, full, screen } =
+      previewDock(history);
+    screen.terminal.columns = 80;
+    try {
+      toggle();
+      render(80);
+      input("\r");
+      const panel = full();
+      panel.render(80);
+      panel.handleInput!("\x1b");
+      const rows = (width: number) =>
+        stripTerminalSequences(panel.render(width).join("\n"))
+          .split("\n")
+          .slice(2);
+      expect(rows(80)[0]).toMatch(
+        /^› ● Fix duplicate cache writes +general +a7xm2q +1m \d+s $/,
+      );
+      expect(rows(80)[1]).toMatch(
+        /^ {2}├─ ✓ Trace concurrent cache misses +explorer +b3k9vd +12s $/,
+      );
+      expect(rows(80)[2]).toMatch(/^ {2}└─ ● Check cancellation/);
+      expect(rows(80)[3]).toMatch(/^ {2}● Reproduce the race/);
+      // Narrow panes drop the time first, then the type. The ID stays.
+      expect(rows(104)[0]).toMatch(/^› ● Fix.* general +a7xm2q +│/);
+      expect(rows(44)[0]).toMatch(/^› ● Fix duplicate cache writes +a7xm2q $/);
+      panel.render(80);
+      panel.handleMouse!({
+        type: "click",
+        button: "left",
+        x: 5,
+        y: 5,
+      } as Parameters<NonNullable<Component["handleMouse"]>>[0]);
+      expect(panel.render(80)[0]).toContain("Conversation 4/");
+      panel.handleInput!("\x1b");
+      panel.handleInput!("\x1b");
+    } finally {
+      widget.dispose();
+    }
+  }
+});
+
+it("names every counted state when they all fit and none otherwise", async () => {
+  const { panel, view } = await open();
   try {
-    terminal.rows = 36;
-    const lines = view(132).split("\n");
-    expect(lines.slice(3, 9).map((line) => line.slice(0, 3))).toEqual([
-      "  │",
-      "  │",
-      "  ├",
-      "  │",
-      "  │",
-      "  └",
-    ]);
+    const title = (width: number) => view(width).split("\n")[0]!;
+    for (const width of [80, 103, 180, 263])
+      expect(title(width)).toMatch(
+        /^ Subagents 1\/8  ● 3 running  × 1 failed  ! 1 interrupted  ✓ 2 idle  ■ 1 stopped +(│|$)/,
+      );
+    for (const width of [42, 78, 104, 140])
+      expect(title(width)).toMatch(
+        /^ Subagents 1\/8  ● 3  × 1  ! 1  ✓ 2  ■ 1 +(│|$)/,
+      );
+    expect(title(32)).toMatch(/^ Subagents 1\/8  ● 3  × 1  ! 1 … +$/);
   } finally {
     panel.dispose();
+  }
+});
+
+it("gives the task tree and conversation the same width", async () => {
+  const { panel, view } = await open();
+  try {
+    for (const width of [104, 105, 160, 263]) {
+      const [left, right] = view(width).split("\n")[1]!.split("┼");
+      expect(Math.abs(left!.length - right!.length)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("adapts the dock header and columns without shortening titles", () => {
+  const { toggle, render, widget } = previewDock();
+  try {
+    toggle();
+    const header = (width: number) => render(width).split("\n")[0]!;
+    expect(header(30)).toBe(" ▾ Subagents  3 running");
+    expect(header(52)).toContain("[Esc] Collapse");
+    expect(header(52)).not.toContain("Select");
+    expect(header(90)).toMatch(/Select.*View.*Collapse/);
+    for (let width = 54; width <= 160; width++) {
+      const output = render(width);
+      expect(output).toContain("Check cancellation and retry behavior");
+      for (const line of output.split("\n"))
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+    }
+    expect(render(54)).not.toContain("explorer");
+    expect(render(72)).toContain("explorer");
+    expect(render(120)).toContain("gpt-6.2-sol");
+  } finally {
+    widget.dispose();
+  }
+});
+
+it("keeps the conversation readable in small terminals", async () => {
+  const { panel, view, key, terminal } = await open();
+  try {
+    key("\r");
+    expect(view(24)).toMatch(/● Running {2}a7xm2q/);
+    expect(view(32)).toMatch(/general {2}a7xm2q +\n/);
+    view(32);
+    key("\x1b[5~");
+    expect(view(24)).toContain("↓ Latest · ctrl+end");
+    expect(view(24)).toContain("[Esc] Tasks");
+    view(80);
+    key("\x1b[5~");
+    expect(view(80)).toContain("↓ Jump to latest message · ctrl+end");
+    terminal.rows = 5;
+    expect(view(60)).not.toContain("Fix duplicate");
+    key("\x1b");
+    key("s");
+    terminal.rows = 24;
+    expect(view(24)).toContain("Stop 4 tasks");
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("keeps Esc in the key hints on narrow terminals", async () => {
+  const { panel, key, view } = await open();
+  try {
+    for (const width of [20, 32, 48, 64])
+      expect(view(width)).toContain("[Esc] Back");
+    key("\r");
+    for (const width of [20, 32, 48, 64])
+      expect(view(width)).toContain("[Esc] Tasks");
+    expect(view(80)).toContain("[ctrl+o] Expand");
+    key("\x0f");
+    expect(view(80)).toContain("[ctrl+o] Collapse");
+    key("\x1b");
+    key("s");
+    for (const width of [20, 32, 48])
+      expect(view(width)).toContain("[Esc] Cancel");
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("highlights the whole selected row when its title is shortened", () => {
+  const background = "\x1b[48;5;24m";
+  const theme = {
+    ...plain,
+    bg: (_: string, s: string) => background + s + "\x1b[49m",
+    getBgAnsi: () => background,
+  } as unknown as Theme;
+  const line = highlight(theme, fit("Reproduce the race", 10) + "  1m 2s");
+  expect(stripTerminalSequences(line)).toBe("Reproduce…  1m 2s");
+  expect(line).toContain("\x1b[0m");
+  expect(line.replaceAll("\x1b[0m" + background, "")).not.toContain("\x1b[0m");
+});
+
+it("gives dock titles the space that short metadata leaves", () => {
+  const { toggle, render, widget, manager } = previewDock();
+  try {
+    toggle();
+    expect(render(120)).toContain("Inspect historical latency traces");
+    expect(render(120)).not.toContain("…");
+    const status = () =>
+      stripTerminalSequences(render(120))
+        .split("\n")
+        .slice(1)
+        .map((line) => line.search(/Running|Idle|Failed|Interrupted|Stopped/));
+    expect(new Set(status()).size).toBe(1);
+    manager.all()[0]!.model = "provider/" + "long-model-name".repeat(6);
+    expect(new Set(status()).size).toBe(1);
+    expect(render(120)).toContain("Fix duplicate");
+  } finally {
+    widget.dispose();
   }
 });
 
@@ -467,10 +626,77 @@ it("pages the conversation on narrow screens until Tab opens the task tree", asy
     panel.handleInput!("\t");
     view();
     panel.handleInput!("\x1b[6~");
-    expect(view()).toContain("17/72");
+    expect(view()).toContain("33/72");
     panel.handleInput!("\x1b");
   } finally {
     widget.dispose();
+  }
+});
+
+it("shows Pi's scrollbar while scrolling and emits no message markers", async () => {
+  vi.useFakeTimers();
+  const { toggle, render, input, widget, full } = previewDock(true);
+  try {
+    toggle();
+    render(140);
+    input("\r");
+    const panel = full();
+    const lines = () => panel.render(140).map(stripTerminalSequences);
+    const bar = () =>
+      lines()
+        .map((line) => line[139])
+        .join("");
+    const mouse = (type: string, x: number, y: number) =>
+      panel.handleMouse!({ type, button: "left", x, y } as Parameters<
+        NonNullable<Component["handleMouse"]>
+      >[0]);
+    const rule = lines().at(-2);
+    expect(rule).toMatch(/^─+┴─+$/);
+    expect(bar()).not.toContain("┃");
+
+    panel.handleInput!("\x1b[5~");
+    const scrolled = lines();
+    expect(bar()).toMatch(/│┃+/);
+    expect(scrolled.at(-2)).toMatch(
+      /^─+┴─+ ↓ Jump to latest message · ctrl\+end ─+$/,
+    );
+    // Terminals may move to the next row when a marker is not at its start.
+    panel.handleInput!("\x1b[1;5H");
+    expect(panel.render(140).join("")).not.toContain("\x1b]133;");
+    vi.advanceTimersByTime(1000);
+    expect(bar()).not.toContain("┃");
+
+    // Dragging continues outside the column and stops on release.
+    const bottom = lines().length - 3;
+    panel.handleInput!("\x1b[1;5F");
+    lines();
+    expect(mouse("press", 139, bottom)).toMatchObject({ capture: true });
+    mouse("drag", 90, 0);
+    expect(bar()).toContain("█");
+    const top = lines();
+    expect(top.at(-2)).toContain("Jump to latest message");
+    mouse("drag", 90, bottom);
+    expect(lines().at(-2)).toBe(rule);
+    mouse("release", 90, bottom);
+    expect(bar()).not.toContain("█");
+    mouse("drag", 90, 0);
+    expect(lines().at(-2)).toBe(rule);
+
+    // Opening the stop menu during a drag must not leave the drag active.
+    panel.handleInput!("\x1b");
+    lines();
+    mouse("press", 139, bottom);
+    panel.handleInput!("s");
+    lines();
+    mouse("release", 139, bottom);
+    panel.handleInput!("\x1b");
+    lines();
+    mouse("press", 90, 10);
+    mouse("drag", 90, 0);
+    expect(lines().at(-2)).toBe(rule);
+  } finally {
+    widget.dispose();
+    vi.useRealTimers();
   }
 });
 
@@ -535,7 +761,7 @@ it("shares the tree between dock and panel and refreshes after a task update", a
     refresh();
     render();
     expect(stripTerminalSequences(panel.render(125).join("\n"))).toContain(
-      "2 running",
+      "● 2  ",
     );
     expect(all).toHaveBeenCalledTimes(1);
     panel.handleInput!("\x1b");
@@ -661,3 +887,20 @@ it.each(["completion", "message"])(
     expect(render(38)).toContain("more lines");
   },
 );
+
+it("counts a single task to stop in the singular", async () => {
+  const { panel, manager, key, view } = await open();
+  try {
+    // Leave one running task without subtasks and select a different one.
+    const [first, ...others] = manager.all();
+    for (const agent of others)
+      if (agent.status === "running") agent.status = "idle";
+    first!.status = "idle";
+    const alone = others.find((a) => a.description.startsWith("Reproduce"))!;
+    alone.status = "running";
+    key("s");
+    expect(view(105)).toContain("Stop 1 task (all running");
+  } finally {
+    panel.dispose();
+  }
+});

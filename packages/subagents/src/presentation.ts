@@ -23,9 +23,42 @@ export function shortcutHint(theme: Theme, key: string, action: string) {
   return theme.fg("accent", `[${key}]`) + theme.fg("muted", " " + action);
 }
 
+export type Shortcut = [key: string, action: string, drop: number];
+
+/** Shortcuts that fit in the width. Higher `drop` values are left out first. */
+export function shortcutHints(theme: Theme, keys: Shortcut[], width: number) {
+  const shown = [...keys];
+  const gap = width < 48 ? "  " : "   ";
+  for (;;) {
+    const text = shown
+      .map(([key, action]) => shortcutHint(theme, key, action))
+      .join(gap);
+    if (visibleWidth(text) <= width || shown.length <= 1) return text;
+    const drop = Math.max(...shown.map((key) => key[2]));
+    shown.splice(
+      shown.findIndex((key) => key[2] === drop),
+      1,
+    );
+  }
+}
+
 export function fit(text: string, width: number) {
-  const clipped = truncateToWidth(text, Math.max(0, width));
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
+  return truncateToWidth(text, Math.max(0, width), "…", true);
+}
+
+/** Content on both edges of a row. The left side is shortened when needed. */
+export function spread(left: string, right: string, width: number) {
+  return fit(left, width - visibleWidth(right)) + right;
+}
+
+// Truncation resets all styles around its ellipsis. Restore the background so
+// the highlight covers the whole row.
+export function highlight(theme: Theme, line: string) {
+  const background = theme.getBgAnsi?.("selectedBg") ?? "";
+  return theme.bg(
+    "selectedBg",
+    line.replaceAll("\x1b[0m", "\x1b[0m" + background),
+  );
 }
 
 export function modelLabel(
@@ -39,21 +72,50 @@ export function modelLabel(
   return (
     (width === undefined
       ? name
-      : truncateToWidth(name, Math.max(0, width - visibleWidth(level)))) + level
+      : truncateToWidth(name, Math.max(0, width - visibleWidth(level)), "…")) +
+    level
   );
 }
 
-const states: Record<Status, [ThemeColor, string]> = {
-  running: ["accent", "● Running"],
-  idle: ["success", "✓ Idle"],
-  failed: ["error", "× Failed"],
-  interrupted: ["warning", "! Interrupted"],
-  stopped: ["muted", "■ Stopped"],
+const states: Record<Status, [ThemeColor, icon: string, name: string]> = {
+  running: ["accent", "●", "Running"],
+  idle: ["success", "✓", "Idle"],
+  failed: ["error", "×", "Failed"],
+  interrupted: ["warning", "!", "Interrupted"],
+  stopped: ["muted", "■", "Stopped"],
 };
 
+export function stateIcon(theme: Theme, status: Status) {
+  const [color, icon] = states[status];
+  return theme.fg(color, icon);
+}
+
+export function stateName(theme: Theme, status: Status) {
+  const [color, , name] = states[status];
+  return theme.fg(color, name);
+}
+
 export function state(theme: Theme, status: Status) {
-  const [color, text] = states[status];
-  return theme.fg(color, text);
+  return stateIcon(theme, status) + " " + stateName(theme, status);
+}
+
+/** Icon and title. Settled tasks are muted, so active ones and failures stand out. */
+export function taskTitle(
+  theme: Theme,
+  agent: Info,
+  selected: boolean,
+  width: number,
+) {
+  // Shorten before styling so the ellipsis has the same color as the title.
+  const text = stripTerminalSequences(
+    truncateToWidth(label(agent.description), Math.max(0, width - 2), "…"),
+  );
+  const settled = agent.status === "idle" || agent.status === "stopped";
+  return (
+    stateIcon(theme, agent.status) +
+    " " +
+    (selected || !settled ? theme.bold(text) : theme.fg("muted", text))
+  );
 }
 
 export function elapsed(agent: Info) {
@@ -133,7 +195,7 @@ function agentMessage(
         " " +
         shortcutHint(theme, shortcut, `Show ${rows.length - limit} more lines`);
       return lines
-        .concat(rows.slice(0, limit), truncateToWidth(hint, width - 1))
+        .concat(rows.slice(0, limit), truncateToWidth(hint, width - 1, "…"))
         .map((line) => rail + line);
     },
   };

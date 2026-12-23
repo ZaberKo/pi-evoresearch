@@ -3,7 +3,6 @@ import type { AgentManager, Info } from "./runtime-types.js";
 export interface Row {
   agent: Info;
   prefix: string;
-  continuation: string;
   depth: number;
 }
 
@@ -47,16 +46,19 @@ function taskTree(agents: Info[], root: string) {
       const last = i === group.length - 1;
       const prefix = depth ? indent + (last ? "└─ " : "├─ ") : "";
       const next = depth ? indent + (last ? "   " : "│  ") : "";
-      const continuation = next + (children.has(agent.id) ? "│  " : "");
-      rows.push({ agent, depth, prefix, continuation });
+      rows.push({ agent, depth, prefix });
       visit(agent.id, next, depth + 1);
     }
   }
   visit(root, "", 0);
+  // In display order. Work that may need attention comes first.
+  const counts = { running: 0, failed: 0, interrupted: 0, idle: 0, stopped: 0 };
+  for (const { agent } of rows) counts[agent.status]++;
   return {
     rows,
     compact: compactRows(rows),
-    running: rows.filter((row) => row.agent.status === "running").length,
+    counts,
+    running: counts.running,
   };
 }
 

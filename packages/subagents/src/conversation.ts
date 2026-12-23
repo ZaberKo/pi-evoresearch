@@ -21,7 +21,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   Container,
+  ScrollView,
   stripTerminalSequences,
+  type ScrollViewOptions,
   type TUI,
 } from "@earendil-works/pi-tui";
 import type { Info, AgentManager } from "./runtime-types.js";
@@ -173,13 +175,31 @@ export class Conversation {
   private count = 0;
   private lastId?: string;
   private transcript?: Transcript;
-  private expanded = false;
-  offset = 0;
-  following = true;
-  maxOffset = 0;
+  private rows = 0;
+  expanded = false;
+  // Pi owns following, scrollbar visibility and its timeout. Overlays return
+  // plain lines, so the panel paints the scrollbar and handles dragging itself.
+  readonly view: ScrollView;
+
+  constructor(
+    options: Pick<
+      ScrollViewOptions,
+      "scrollbar" | "scrollbarTrackStyle" | "scrollbarThumbStyle"
+    > = {},
+  ) {
+    const document = {
+      render: (width: number) => this.transcript?.render(width) ?? [],
+      invalidate: () => this.transcript?.invalidate(),
+    };
+    this.view = new ScrollView(document, { ...options, follow: "end" });
+  }
 
   invalidate() {
     this.transcript?.invalidate();
+  }
+  dispose() {
+    // Also cancels the pending hide timer.
+    this.view.setScrollbar("hidden");
   }
   toggleOutput() {
     this.expanded = !this.expanded;
@@ -187,8 +207,46 @@ export class Conversation {
   }
 
   scroll(delta: number) {
-    this.offset = Math.max(0, Math.min(this.maxOffset, this.offset + delta));
-    this.following = this.offset === this.maxOffset;
+    if (delta === -Infinity) this.view.scrollToStart();
+    else if (delta === Infinity) this.view.scrollToEnd();
+    else this.view.scrollBy(delta);
+  }
+
+  // The same geometry as Pi's own scrollbar.
+  private thumb() {
+    const height = this.view.viewportHeight;
+    const size = Math.max(
+      Math.min(2, height),
+      Math.min(height, Math.round((height * height) / Math.max(1, this.rows))),
+    );
+    const range = Math.max(0, this.rows - height);
+    const room = height - size;
+    const start = range ? Math.round((this.view.scrollTop / range) * room) : 0;
+    return { start, size, range, room };
+  }
+
+  scrollbarCell(row: number) {
+    const { view } = this;
+    if (!view.isScrollbarVisible || row < 0) return " ";
+    const { start, size } = this.thumb();
+    return row >= start && row < start + size
+      ? view.scrollbarThumbStyle(view.isScrollbarActive ? "█" : "┃")
+      : view.scrollbarTrackStyle("│");
+  }
+
+  /** Start dragging at a track row. Returns a handler for the following rows. */
+  grabScrollbar(row: number) {
+    const { start, size, range } = this.thumb();
+    if (!range || this.view.scrollbar === "hidden") return;
+    const onThumb = row >= start && row < start + size;
+    const grip = onThumb ? row - start : Math.floor(size / 2);
+    const drag = (row: number) => {
+      const { range, room } = this.thumb();
+      const top = Math.max(0, Math.min(room, row - grip));
+      this.view.scrollTo(room ? Math.round((top / room) * range) : 0);
+    };
+    if (!onThumb) drag(row);
+    return drag;
   }
 
   render(
@@ -224,11 +282,12 @@ export class Conversation {
       this.lastId = entries.at(-1)?.id;
     }
     const lines = this.transcript.render(width);
-    this.maxOffset = Math.max(0, lines.length - height);
-    this.offset = this.following
-      ? this.maxOffset
-      : Math.min(this.maxOffset, this.offset);
-    this.following = this.offset === this.maxOffset;
-    return lines.slice(this.offset, this.offset + height);
+    this.rows = lines.length;
+    this.view.updateLayout(lines.length, height, () => tui.requestRender());
+    // Pi marks where messages start with OSC 133. In a side pane the marker lands
+    // mid-row, and terminals such as Rex then continue on the next row.
+    return lines
+      .slice(this.view.scrollTop, this.view.scrollTop + height)
+      .map((line) => line.replace(/\x1b\]133;[ABC](?:\x07|\x1b\\)/g, ""));
   }
 }

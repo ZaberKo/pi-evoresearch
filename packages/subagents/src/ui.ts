@@ -7,17 +7,23 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
+  type ScrollViewScrollbar,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { taskView, type Row } from "./task-tree.js";
 import { Conversation } from "./conversation.js";
 import {
-  shortcutHint,
+  shortcutHints,
+  type Shortcut,
   elapsed,
   fit,
+  highlight,
   label,
   modelLabel,
+  spread,
   state,
+  stateIcon,
+  taskTitle,
 } from "./presentation.js";
 import type { AgentManager, Info } from "./runtime-types.js";
 
@@ -26,53 +32,76 @@ export type PanelManager = Pick<
   "rootId" | "all" | "liveLeaf" | "entries" | "stop"
 >;
 
-function taskLines(theme: Theme, row: Row, selected: boolean, width: number) {
-  const { agent, prefix, continuation } = row;
-  const gutter = prefix.length > width / 3 ? "… " : prefix;
-  const marker = selected ? theme.fg("accent", "› ") : "  ";
+// One row per task. Columns that would squeeze the title are left out, starting
+// with the time and then the type. The conversation header has them all.
+function treeColumns(rows: Row[], width: number) {
+  let title = width - 5; // marker, icon and right margin
+  const column = (size: number, minimum: number) => {
+    if (title - size - 2 < minimum) return 0;
+    title -= size + 2;
+    return size;
+  };
+  const longest = Math.max(
+    ...rows.map((row) => visibleWidth(label(row.agent.agent_type))),
+  );
+  const id = column(6, 14);
+  const role = id && column(Math.min(12, longest), 22);
+  const time = role && column(7, 28);
+  return { role, id, time };
+}
+
+function taskLine(
+  theme: Theme,
+  row: Row,
+  width: number,
+  columns: ReturnType<typeof treeColumns>,
+  selected: boolean,
+  focused: boolean,
+) {
+  const { agent, prefix } = row;
+  const { role, id, time } = columns;
+  const guide = prefix.length > width / 3 ? "… " : prefix;
+  const metadata =
+    (role ? "  " + fit(label(agent.agent_type), role) : "") +
+    (id ? "  " + fit(agent.id, id) : "") +
+    (time ? "  " + elapsed(agent).padStart(time) : "") +
+    " ";
   const title =
-    marker +
-    theme.fg("borderMuted", gutter) +
-    theme.bold(label(agent.description));
-  const indent =
-    "  " +
-    theme.fg(
-      "borderMuted",
-      continuation.length > width / 3 ? "… " : continuation,
+    (selected ? theme.fg(focused ? "accent" : "muted", "› ") : "  ") +
+    theme.fg("borderMuted", guide) +
+    taskTitle(
+      theme,
+      agent,
+      selected,
+      width - 2 - guide.length - visibleWidth(metadata),
     );
-  const time = theme.fg("muted", elapsed(agent) + " ");
-  const identity =
-    indent +
-    state(theme, agent.status) +
-    theme.fg("muted", `  ${label(agent.agent_type)}  ${agent.id}`);
-  const meta =
-    width < 38 ? identity : fit(identity, width - visibleWidth(time)) + time;
-  return [title, meta].map((text) => {
-    const line = fit(text, width);
-    return selected ? theme.bg("selectedBg", line) : line;
-  });
+  const line = spread(title, theme.fg("muted", metadata), width);
+  return selected ? highlight(theme, line) : line;
 }
 
 function details(theme: Theme, agent: Info, width: number, height: number) {
   const title = theme.bold(label(agent.description));
   const model = theme.fg("muted", modelLabel(agent, width));
-  if (height < 7) return height >= 3 ? [title, model] : [title];
+  // Leave at least one row for the conversation.
+  if (height < 7) return [title, model].slice(0, Math.max(0, height - 1));
+  // The right side is shown only when both sides fit.
   function pair(left: string, right: string) {
-    const space = width - visibleWidth(right);
-    return space >= 18
-      ? fit(left, space) + theme.fg("muted", right)
-      : truncateToWidth(left, width);
+    return visibleWidth(left) + visibleWidth(right) + 2 <= width
+      ? spread(left, theme.fg("muted", right), width)
+      : left;
   }
+  const status = state(theme, agent.status);
+  const id = theme.fg("muted", "  " + agent.id);
+  const role = theme.fg("muted", "  " + label(agent.agent_type));
   const identity =
-    state(theme, agent.status) +
-    theme.fg("muted", "  " + label(agent.agent_type) + "  " + agent.id);
+    visibleWidth(status + role + id) <= width
+      ? status + role + id
+      : status + id;
   const tokens = agent.tokens.toLocaleString("en-US") + " tokens";
   return [
     title,
     pair(identity, elapsed(agent)),
-    visibleWidth(model) + visibleWidth(tokens) + 2 <= width
-      ? pair(model, tokens)
-      : model,
+    pair(model, tokens),
     theme.fg("borderMuted", "─".repeat(width)),
   ];
 }
@@ -80,9 +109,10 @@ function details(theme: Theme, agent: Info, width: number, height: number) {
 function stopOptions(rows: Row[], index: number) {
   // A child can start or finish while the menu is open. Confirm only the
   // displayed set of tasks and runs, ignoring token and elapsed-time updates.
-  function option(title: string, ids: string[], tasks: Info[]) {
+  function option(title: string, ids: string[], tasks: Info[], note = "") {
     return {
       title,
+      note,
       ids,
       scope: tasks.map((a) => [a.id, a.started, a.status].join("/")).join(","),
     };
@@ -102,7 +132,12 @@ function stopOptions(rows: Row[], index: number) {
       ? ` and ${children} subtask${children === 1 ? "" : "s"}`
       : "";
     options.push(
-      option(`Stop ${selected.agent.id}${suffix}`, [selected.agent.id], branch),
+      option(
+        `Stop ${selected.agent.id}${suffix}`,
+        [selected.agent.id],
+        branch,
+        label(selected.agent.description),
+      ),
     );
   }
   // Stopping a parent is recursive. Avoid requesting the same stop twice.
@@ -119,7 +154,7 @@ function stopOptions(rows: Row[], index: number) {
   if (ids.length && !(ids.length === 1 && ids[0] === selected.agent.id)) {
     options.push(
       option(
-        `Stop all running tasks and their subtasks (${affected.size})`,
+        `Stop ${affected.size} task${affected.size === 1 ? "" : "s"} (all running and their subtasks)`,
         ids,
         rows.map((r) => r.agent).filter((a) => affected.has(a.id)),
       ),
@@ -128,6 +163,8 @@ function stopOptions(rows: Row[], index: number) {
   return options;
 }
 
+// Rows above and below the task tree and conversation: title, rule, rule, keys.
+const chromeHeight = 4;
 const splitWidth = 104;
 
 export async function showAgents(
@@ -135,6 +172,7 @@ export async function showAgents(
   manager: PanelManager,
   id?: string,
   tasks = taskView(manager),
+  scrollbar: ScrollViewScrollbar = "auto",
 ): Promise<void> {
   if (ctx.mode !== "tui")
     throw new Error("Open /subagents in Pi's interactive terminal.");
@@ -155,13 +193,20 @@ export async function showAgents(
       );
       let reading = !!id && tui.terminal.columns < splitWidth;
 
-      let conversation = new Conversation();
+      const openConversation = () =>
+        new Conversation({
+          scrollbar,
+          scrollbarTrackStyle: (text) => theme.fg("scrollbarTrack", text),
+          scrollbarThumbStyle: (text) => theme.fg("scrollbarThumb", text),
+        });
+      let conversation = openConversation();
       let first = 0;
       let capacity = 1;
-      let rowHeight = 2;
       let left = 0;
       let page = 1;
       let jump: { x: number; y: number; width: number } | undefined;
+      let track: { x: number; y: number; height: number } | undefined;
+      let drag: ReturnType<Conversation["grabScrollbar"]>;
       let options: ReturnType<typeof stopOptions> = [];
       let choice = 0;
       let busy = false;
@@ -172,7 +217,9 @@ export async function showAgents(
         index = Math.max(0, Math.min(index, rows.length - 1));
         if (index === selected) return;
         selected = index;
-        conversation = new Conversation();
+        drag = undefined;
+        conversation.dispose();
+        conversation = openConversation();
       }
       function move(delta: number) {
         if (options.length) {
@@ -266,7 +313,35 @@ export async function showAgents(
         }
         tui.requestRender();
       }
+      function handleScrollbar(event: TuiMouseEvent) {
+        // A release is missed when the stop menu opens during a drag.
+        if (event.type === "press") drag = undefined;
+        if (drag && event.type === "drag") {
+          if (track) drag(event.y - track.y);
+          return { handled: true, render: true };
+        }
+        const over =
+          !!track &&
+          event.x === track.x &&
+          event.y >= track.y &&
+          event.y < track.y + track.height;
+        conversation.view.setScrollbarActive(over);
+        if (drag && event.type === "release") {
+          drag = undefined;
+          return { handled: true, render: true };
+        }
+        if (!over || event.type === "wheel") return;
+        if (event.type === "press" && event.button === "left") {
+          drag = conversation.grabScrollbar(event.y - track!.y);
+          if (drag) return { handled: true, capture: true };
+        }
+        return { handled: true };
+      }
       function handleMouse(event: TuiMouseEvent) {
+        if (!busy && !options.length) {
+          const handled = handleScrollbar(event);
+          if (handled) return handled;
+        }
         if (
           busy ||
           options.length ||
@@ -295,12 +370,8 @@ export async function showAgents(
           if (tree) select(selected + Math.sign(event.wheelDelta ?? 0));
           else conversation.scroll(event.wheelDelta ?? 0);
         } else if (tree) {
-          const index = first + Math.floor((event.y - 2) / rowHeight);
-          if (
-            event.y < 2 ||
-            (event.y - 2) % rowHeight >= 2 ||
-            index >= Math.min(first + capacity, rows.length)
-          )
+          const index = first + event.y - 2;
+          if (event.y < 2 || index >= Math.min(first + capacity, rows.length))
             return;
           select(index);
           reading = !left || event.clickCount === 2;
@@ -310,46 +381,72 @@ export async function showAgents(
       function hint(width: number) {
         if (busy) return theme.fg("warning", "Stopping…");
         if (error) return theme.fg("error", error);
-        const parts = options.length
-          ? ["↑↓ Choose", "Enter Confirm", "Esc Cancel"]
-          : reading
-            ? [
-                "↑↓ Scroll",
-                "Esc Tasks",
-                "PgUp/PgDn Page",
-                ...(outputKeys ? [outputKeys + " Output"] : []),
-              ]
-            : ["↑↓ Select", "PgUp/PgDn Page", "Enter Read", "Esc Back"];
-        const canStop = rows[selected]?.agent.status !== "stopped";
-        const running = tasks.current.running;
-        if (!reading && !options.length && (canStop || running)) {
-          const both = canStop && running > 0 && width >= 85;
-          parts.splice(
-            3,
-            0,
-            both ? "S Stop selected or all" : canStop ? "S Stop" : "S Stop all",
+        const keys: Shortcut[] = [];
+        if (options.length)
+          keys.push(
+            ["↑↓", "Choose", 2],
+            ["Enter", "Confirm", 1],
+            ["Esc", "Cancel", 0],
           );
+        else {
+          keys.push(
+            ["↑↓", reading ? "Scroll" : "Select", 2],
+            ["PgUp/PgDn", "Page", 4],
+          );
+          if (!reading) keys.push(["Enter", "Read", 1]);
+          else if (outputKeys)
+            keys.push([
+              outputKeys,
+              conversation.expanded ? "Collapse" : "Expand",
+              3,
+            ]);
+          if (
+            !reading &&
+            (rows[selected]!.agent.status !== "stopped" ||
+              tasks.current.running)
+          )
+            keys.push(["S", "Stop…", 3]);
+          keys.push(["Esc", reading ? "Tasks" : "Back", 0]);
         }
-        const gap = width < 48 ? "  " : "   ";
-        let hint = "";
-        for (const part of parts) {
-          const i = part.indexOf(" ");
-          const next =
-            hint +
-            (hint ? gap : "") +
-            shortcutHint(theme, part.slice(0, i), part.slice(i + 1));
-          if (visibleWidth(next) >= width) continue;
-          hint = next;
-        }
-        return hint;
+        return shortcutHints(theme, keys, width - 1);
       }
-
+      const focus = (focused: boolean, text: string) =>
+        focused
+          ? theme.fg("accent", theme.bold(text))
+          : theme.fg("muted", text);
+      function treeTitle(width: number) {
+        const title =
+          " " +
+          focus(!reading, "Subagents") +
+          theme.fg("muted", ` ${selected + 1}/${rows.length}`);
+        const present = Object.entries(tasks.current.counts).filter(
+          ([, count]) => count,
+        ) as [Info["status"], number][];
+        const icons = present.map(
+          ([status, count]) =>
+            "  " +
+            stateIcon(theme, status) +
+            theme.fg("muted", ` ${count.toLocaleString("en-US")}`),
+        );
+        // Name every state or none, so the counts always look alike.
+        const named = icons.map(
+          (text, i) => text + theme.fg("muted", " " + present[i]![0]),
+        );
+        const fits = (counts: string[]) =>
+          visibleWidth(title + counts.join("")) <= width;
+        if (fits(named)) return fit(title + named.join(""), width);
+        if (fits(icons)) return fit(title + icons.join(""), width);
+        const more = theme.fg("muted", " …");
+        while (icons.length && !fits([...icons, more])) icons.pop();
+        return fit(title + icons.join("") + more, width);
+      }
       return {
         invalidate() {
           conversation.invalidate();
         },
         dispose() {
           clearInterval(timer);
+          conversation.dispose();
         },
         handleInput,
         handleMouse,
@@ -372,17 +469,34 @@ export async function showAgents(
             clearInterval(timer);
             timer = undefined;
           }
-          left =
-            width >= splitWidth ? Math.min(52, Math.floor(width * 0.4)) : 0;
-          const divider = theme.fg("borderMuted", "─".repeat(width));
-          const bodyHeight = Math.max(1, height - 4 - options.length);
+          // Both panes get the same width, leaving one column for the divider.
+          left = width >= splitWidth ? Math.floor((width - 3) / 2) : 0;
+          const border = (text: string) => theme.fg("borderMuted", text);
+          // The rule under the focused pane is highlighted.
+          const rule = (joint: string, focused = false) => {
+            if (!left) return border("─".repeat(width));
+            const line = (columns: number, active: boolean) =>
+              theme.fg(
+                focused && active ? "accent" : "borderMuted",
+                "─".repeat(columns),
+              );
+            return (
+              line(left + 1, !reading) +
+              border(joint) +
+              line(width - left - 2, reading)
+            );
+          };
+          const bodyHeight = Math.max(
+            1,
+            height - chromeHeight - options.length,
+          );
           const listWidth = left || width;
           const detailWidth = Math.max(1, width - left - (left ? 4 : 2));
-          rowHeight = height - 4 >= 3 * rows.length ? 3 : 2;
           const tree: string[] = [];
           const detail: string[] = [];
           if (left || !reading) {
-            capacity = Math.max(1, Math.floor(bodyHeight / rowHeight));
+            capacity = bodyHeight;
+            const columns = treeColumns(rows, listWidth);
             first = Math.max(
               0,
               Math.min(first, selected, rows.length - capacity),
@@ -392,15 +506,15 @@ export async function showAgents(
               .slice(first, first + capacity)
               .entries()) {
               tree.push(
-                ...taskLines(theme, row, first + i === selected, listWidth),
+                taskLine(
+                  theme,
+                  row,
+                  listWidth,
+                  columns,
+                  first + i === selected,
+                  !reading,
+                ),
               );
-              if (rowHeight === 3)
-                tree.push(
-                  fit(
-                    theme.fg("borderMuted", "  " + row.continuation),
-                    listWidth,
-                  ),
-                );
             }
           }
           if (left || reading) {
@@ -414,57 +528,53 @@ export async function showAgents(
               detail.push(theme.fg("error", label(String(e))));
             }
           }
-          const nav = ` ${selected + 1}/${rows.length}`;
-          const header =
-            " Subagents" + nav + (active ? `   ● ${active} running` : "");
-          const location = conversation.following
-            ? agent.status === "running"
-              ? "Live"
-              : "Latest"
-            : Math.round(
-                (100 * conversation.offset) /
-                  Math.max(1, conversation.maxOffset),
-              ) + "%";
-          const focus = (focused: boolean, text: string) =>
-            focused
-              ? theme.fg("accent", theme.bold(text))
-              : theme.fg("muted", text);
           const title = left
-            ? fit(focus(!reading, header), left) +
-              " │ " +
-              focus(reading, "Conversation") +
-              "  " +
-              theme.fg("muted", location)
+            ? treeTitle(left) + border(" │ ") + focus(reading, "Conversation")
             : reading
-              ? " " + focus(true, "Conversation") + "  " + location
-              : focus(true, header);
-          const lines = [title, divider];
+              ? " " +
+                focus(true, "Conversation") +
+                theme.fg("muted", ` ${selected + 1}/${rows.length}`)
+              : treeTitle(width);
+          const lines = [title, rule("┼", true)];
+          const pageTop = bodyHeight - page;
+          track =
+            left || reading
+              ? { x: width - 1, y: lines.length + pageTop, height: page }
+              : undefined;
           for (let i = 0; i < bodyHeight; i++) {
-            const preview = " " + fit(detail[i] ?? "", detailWidth) + " ";
+            const list = tree[i] ?? " ".repeat(listWidth);
+            const preview =
+              " " +
+              fit(detail[i] ?? "", detailWidth) +
+              conversation.scrollbarCell(i - pageTop);
             lines.push(
-              left
-                ? (tree[i] ?? " ".repeat(left)) +
-                    theme.fg("borderMuted", " │") +
-                    preview
-                : reading
-                  ? preview
-                  : (tree[i] ?? ""),
+              left ? list + border(" │") + preview : reading ? preview : list,
             );
           }
+          const heading = " Stop tasks ";
+          let footer = options.length
+            ? border("─") +
+              theme.fg("warning", theme.bold(heading)) +
+              border("─".repeat(Math.max(0, width - heading.length - 1)))
+            : rule("┴");
           jump = undefined;
-          let footer = divider;
-          if ((left || reading) && !conversation.following && !options.length) {
-            const label =
-              detailWidth >= 30 + visibleWidth(latestKey)
-                ? "Jump to latest message"
-                : "Latest";
-            const text = ` ↓ ${label} · ${latestKey} `;
-            const size = visibleWidth(text);
-            if (size <= detailWidth) {
+          if (
+            (left || reading) &&
+            !conversation.view.isFollowingEnd &&
+            !options.length
+          ) {
+            // Centered below the conversation, like Pi's own button.
+            const text = [
+              ` ↓ Jump to latest message · ${latestKey} `,
+              ` ↓ Latest · ${latestKey} `,
+              " ↓ Latest ",
+            ].find((text) => visibleWidth(text) <= detailWidth);
+            if (text) {
+              const size = visibleWidth(text);
               const x = width - 1 - Math.floor((detailWidth + size) / 2);
               jump = { x, y: lines.length, width: size };
               footer = compositeTuiLine(
-                divider,
+                footer,
                 theme.bg("selectedBg", theme.fg("text", text)),
                 x,
                 size,
@@ -474,19 +584,22 @@ export async function showAgents(
           }
           lines.push(footer);
           for (const [i, option] of options.entries()) {
-            lines.push(
-              i === choice
-                ? theme.bg(
-                    "selectedBg",
-                    fit(" › " + theme.bold(option.title), width),
-                  )
-                : "   " + theme.fg("warning", option.title),
+            const chosen = i === choice;
+            const line = fit(
+              (chosen ? theme.fg("accent", " › ") : "   ") +
+                theme.fg(
+                  option.ids.length ? "warning" : "text",
+                  chosen ? theme.bold(option.title) : option.title,
+                ) +
+                (option.note ? theme.fg("muted", "  " + option.note) : ""),
+              width,
             );
+            lines.push(chosen ? highlight(theme, line) : line);
           }
           lines.push(" " + hint(width));
           return lines
             .slice(-height)
-            .map((line) => truncateToWidth(line, width));
+            .map((line) => truncateToWidth(line, width, "…"));
         },
       };
     },

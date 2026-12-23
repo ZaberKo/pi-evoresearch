@@ -12,12 +12,16 @@ import {
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import {
-  shortcutHint,
+  shortcutHints,
+  type Shortcut,
   elapsed,
   fit,
+  highlight,
   label,
   modelLabel,
-  state,
+  spread,
+  stateName,
+  taskTitle,
 } from "./presentation.js";
 import { showAgents, type PanelManager } from "./ui.js";
 import { taskView, type Row } from "./task-tree.js";
@@ -35,39 +39,78 @@ function editorAvailable(tui: TUI) {
   );
 }
 
+type DockRow = Row & { children?: number };
+
+// Size columns to their content and leave the rest of the row to the title.
+// Type, state and model appear only while titles keep up to 40 columns, so
+// they never shorten a typical title. Measure every row, so scrolling never
+// shifts the columns.
+function columnWidths(rows: DockRow[], width: number) {
+  const widest = (text: (row: DockRow) => string) =>
+    rows.reduce((n, row) => Math.max(n, visibleWidth(text(row))), 0);
+  const longest = widest(
+    ({ agent, prefix, children }) =>
+      prefix + label(agent.description) + (children ? ` (+${children})` : ""),
+  );
+  let title = width - 5; // marker, icon and right margin
+  const column = (size: number, minimum: number, smallest = size) => {
+    const room = title - Math.min(longest, minimum) - 2;
+    if (room < smallest) return 0;
+    size = Math.min(size, room);
+    title -= size + 2;
+    return size;
+  };
+  const time = column(7, 24);
+  const role =
+    time &&
+    column(
+      Math.min(
+        16,
+        widest((row) => label(row.agent.agent_type)),
+      ),
+      40,
+    );
+  // The icon already shows the state, so its name comes after the type.
+  const status =
+    role &&
+    column(
+      widest((row) => row.agent.status),
+      40,
+    );
+  const models = widest((row) => modelLabel(row.agent));
+  const model = status && column(models, 40, Math.min(models, 20));
+  return { role, model, status, time };
+}
+
 function taskLine(
   theme: Theme,
-  row: Row & { children?: number },
+  row: DockRow,
   width: number,
+  columns: ReturnType<typeof columnWidths>,
   selected: boolean,
 ) {
   const { agent, children, prefix } = row;
-  const time =
-    width >= 48 ? theme.fg("muted", elapsed(agent).padStart(10) + " ") : "";
+  const { role, model, status, time } = columns;
+  const cells: string[] = [];
+  if (role) cells.push(theme.fg("muted", fit(label(agent.agent_type), role)));
+  if (model)
+    cells.push(theme.fg("muted", fit(modelLabel(agent, model), model)));
+  if (status) cells.push(fit(stateName(theme, agent.status), status));
+  if (time) cells.push(theme.fg("muted", elapsed(agent).padStart(time)));
+  const metadata = cells.map((cell) => "  " + cell).join("") + " ";
   const badge = children ? theme.fg("accent", ` (+${children})`) : "";
-  const role =
-    width >= 60 ? theme.fg("muted", fit(label(agent.agent_type), 12)) : "";
-  const status =
-    width >= 60
-      ? fit(state(theme, agent.status), 15)
-      : state(theme, agent.status) + " ";
-  const name =
-    theme.fg("borderMuted", prefix.length > width / 3 ? "… " : prefix) +
-    label(agent.description);
-  const line = (selected ? theme.fg("accent", "› ") : "  ") + name;
-  const modelWidth = width >= 96 ? Math.min(46, width - 74) : 0;
-  const model = modelWidth
-    ? theme.fg("muted", fit(modelLabel(agent, modelWidth - 2), modelWidth))
-    : "";
-  const metadata = "  " + role + model + status + time;
-  const available = Math.max(0, width - visibleWidth(metadata));
-  const text =
-    fit(
-      truncateToWidth(line, Math.max(0, available - visibleWidth(badge))) +
-        badge,
-      available,
-    ) + metadata;
-  return selected ? theme.bg("selectedBg", text) : text;
+  const guide = prefix.length > width / 3 ? "… " : prefix;
+  const title =
+    (selected ? theme.fg("accent", "› ") : "  ") +
+    theme.fg("borderMuted", guide) +
+    taskTitle(
+      theme,
+      agent,
+      selected,
+      width - 2 - guide.length - visibleWidth(badge + metadata),
+    );
+  const line = spread(title + badge, metadata, width);
+  return selected ? highlight(theme, line) : line;
 }
 
 export function registerPanel(pi: ExtensionAPI) {
@@ -124,7 +167,13 @@ export function registerPanel(pi: ExtensionAPI) {
             if (full) return;
             full = true;
             try {
-              await showAgents(ctx, manager, id, tasks);
+              await showAgents(
+                ctx,
+                manager,
+                id,
+                tasks,
+                pi.getSettings().fullscreenScrollbar,
+              );
               expanded = false;
               selected = undefined;
               first = 0;
@@ -227,44 +276,50 @@ export function registerPanel(pi: ExtensionAPI) {
               const range = extra
                 ? `${first + 1}–${first + visible.length}/${tree.length}`
                 : `${tree.length} total`;
-              const count = expanded
-                ? `${running} running    ${range}`
-                : extra
-                  ? `+${extra} more`
-                  : "";
-              const title =
+              const heading =
                 " " +
                 theme.bold(
                   theme.fg("accent", expanded ? "▾ Subagents" : "▸ Subagents"),
                 ) +
-                "  " +
-                theme.fg("muted", count);
-              const hint = (key: string, action: string) =>
-                shortcutHint(theme, key, action);
+                theme.fg("muted", `  ${running} running`);
+              const position = theme.fg(
+                "muted",
+                expanded ? "    " + range : extra ? `    +${extra} more` : "",
+              );
+              const title =
+                visibleWidth(heading + position) <= width
+                  ? heading + position
+                  : heading;
+              const keys: Shortcut[] = selected
+                ? [
+                    ["↑↓", "Select", 2],
+                    ["Enter", expanded ? "View" : "Expand", 1],
+                    ["Esc", expanded ? "Collapse" : "Back", 0],
+                  ]
+                : [
+                    ["↓", "Select", expanded ? 1 : 0],
+                    expanded
+                      ? ["Esc", "Collapse", 0]
+                      : ["/subagents", "Full screen", 1],
+                  ];
+              const room = width - visibleWidth(title) - 3;
               const help =
                 (ctx.ui.getEditorText()
                   ? theme.fg("muted", "Click to select   Double-click to open")
-                  : selected
-                    ? [
-                        hint("↑↓", "Select"),
-                        hint("Enter", expanded ? "View" : "Expand"),
-                        hint("Esc", expanded ? "Collapse" : "Back"),
-                      ].join("   ")
-                    : hint("↓", "Select") +
-                      "   " +
-                      (expanded
-                        ? hint("Esc", "Collapse")
-                        : hint("/subagents", "Full screen"))) + " ";
+                  : shortcutHints(theme, keys, room)) + " ";
               const header =
-                visibleWidth(title) + visibleWidth(help) + 1 <= width
-                  ? fit(title, width - visibleWidth(help)) + help
+                visibleWidth(help) - 1 <= room
+                  ? spread(title, help, width)
                   : title;
+              const columns = columnWidths(rows, width);
               const lines = visible.map((row) =>
-                taskLine(theme, row, width, row.agent.id === selected),
+                taskLine(theme, row, width, columns, row.agent.id === selected),
               );
               if (!rows.length)
                 lines.push(theme.fg("muted", "  No subagents yet"));
-              return [header, ...lines].map((s) => truncateToWidth(s, width));
+              return [header, ...lines].map((s) =>
+                truncateToWidth(s, width, "…"),
+              );
             },
           };
         },

@@ -1,5 +1,18 @@
 # Subagents for Pi
 
+## [Unreleased]
+
+- In full screen, show each task on one row with its status icon, title, type, ID and elapsed time, and count tasks in every state.
+- Mute the titles of idle and stopped tasks.
+- Size the columns below the editor to their content, so titles are no longer shortened while space is free.
+- Highlight the rule above the active pane.
+- Add a draggable scrollbar to conversations that follows Pi’s `fullscreenScrollbar` setting. It replaces the position and following labels in the header.
+- Name the task in the stop menu and put the number of affected tasks first.
+- Split the full-screen view into two equal panes.
+- Adapt to narrow terminals: drop key hints one at a time and keep Esc, add columns only while titles have room, and show state names for every count or for none.
+- Fix the selection highlight ending early on shortened titles.
+- Fix missing borders and broken rows while scrolling a conversation in terminals such as Rex.
+
 ## [0.1.0]
 
 - Delegate tasks to independent Pi sessions or fork the current conversation.

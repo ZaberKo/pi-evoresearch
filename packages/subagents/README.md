@@ -26,12 +26,12 @@ The compact list below the editor shows up to three running direct children. `(+
 
 With the editor empty, press **↓** to select a task and **Enter** to expand the tree. Use `/subagents` to open the full-screen tree directly, even after all tasks finish. Select a task with ↑ or ↓ and press Enter again to read its conversation. Click to select or double-click to open. Typing returns to the editor. You can still open tasks with the mouse without losing your draft.
 
-The expanded list shows up to nine tasks. Use ↑ and ↓ to scroll. PgUp and PgDn still scroll Pi’s chat. Both views show branches with the most recently started tasks first. Full screen lets you page through the entire tree.
+The expanded list shows up to nine tasks. Use ↑ and ↓ to scroll. PgUp and PgDn still scroll Pi’s chat. Both views show branches with the most recently started tasks first. Full screen lets you page through the entire tree. Each full-screen row shows a task’s status icon, title, type, ID and elapsed time. When space is short, it omits the time first, then the type. The conversation header shows the full details.
 
-Press **Esc** to return from the conversation or stop menu to the task tree. Press **Esc** in the tree to return to the compact list. It disappears when no tasks are running. At 104 columns or wider, the full-screen view shows the task tree and conversation side by side.
+Press **Esc** to return from the conversation or stop menu to the task tree. Press **Esc** in the tree to return to the compact list. It disappears when no tasks are running. At 104 columns or wider, the full-screen view shows the task tree and conversation side by side at equal widths.
 
 - Use ↑ and ↓ to select a task. Press Enter to read its conversation, then ↑ and ↓ to scroll line by line. Tab switches panes. Use PgUp and PgDn to scroll the active pane.
-- Scroll up to pause automatic scrolling. Click **Jump to latest message** or press Ctrl+End or End to resume following. Use Pi’s tool shortcut (Ctrl+O by default) to expand tool output and long subagent messages. Reports and messages longer than seven wrapped lines show the first six lines by default.
+- Scroll up to pause automatic scrolling. Click **Jump to latest message** (**Latest** when space is short) or press Ctrl+End or End to resume following. The scrollbar follows Pi’s `fullscreenScrollbar` setting and can be dragged. Use Pi’s tool shortcut (Ctrl+O by default) to expand tool output and long subagent messages. Reports and messages longer than seven wrapped lines show the first six lines by default.
 - In the task tree, press **S** to choose which tasks to stop. Select a branch or all running tasks with ↑ and ↓, then press Enter to confirm. Stopping a task also stops its descendants.
 
 Ask the parent agent to send follow-up instructions.
