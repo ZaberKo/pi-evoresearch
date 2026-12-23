@@ -1,5 +1,9 @@
 # Background Bash for Pi
 
+## [0.1.2]
+
+- Keep the package version in sync with EvoResearch 0.1.2. No runtime changes.
+
 ## [0.1.1]
 
 - State in the `background_bash` description that command output is written only to the log.

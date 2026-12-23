@@ -1,5 +1,9 @@
 # Subagents for Pi
 
+## [0.1.2]
+
+- Keep the package version in sync with EvoResearch 0.1.2. No runtime changes.
+
 ## [0.1.1]
 
 - Expose each subagent’s creation order to the host scheduler and preserve it across follow-ups and session resumes.

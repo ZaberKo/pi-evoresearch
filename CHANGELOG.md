@@ -1,5 +1,9 @@
 # EvoResearch
 
+## [0.1.2]
+
+- Make npm release retries skip identical packages and allow up to 10 minutes for each upload to become available. No runtime changes.
+
 ## [0.1.1]
 
 - Deliver final Worker notifications after the Worker and its Reviewers release their slot. Report unconfirmed cleanup separately so the Researcher can alert the user.
