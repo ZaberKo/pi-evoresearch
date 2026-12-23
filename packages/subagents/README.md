@@ -31,7 +31,7 @@ The expanded list shows up to nine tasks. Use ↑ and ↓ to scroll. PgUp and Pg
 Press **Esc** to return from the conversation or stop menu to the task tree. Press **Esc** in the tree to return to the compact list. It disappears when no tasks are running. At 104 columns or wider, the full-screen view shows the task tree and conversation side by side at equal widths.
 
 - Use ↑ and ↓ to select a task. Press Enter to read its conversation, then ↑ and ↓ to scroll line by line. Tab switches panes. Use PgUp and PgDn to scroll the active pane.
-- Scroll up to pause automatic scrolling. Click **Jump to latest message** (**Latest** when space is short) or press Ctrl+End or End to resume following. The scrollbar follows Pi’s `fullscreenScrollbar` setting and can be dragged. Use Pi’s tool shortcut (Ctrl+O by default) to expand tool output and long subagent messages. Reports and messages longer than seven wrapped lines show the first six lines by default.
+- Scroll up to pause automatic scrolling. Click **Jump to latest message** (**Latest** when space is short) or press Ctrl+End to resume following. When both panes are visible, Ctrl+Home and Ctrl+End work from either one. The scrollbar follows Pi’s `fullscreenScrollbar` setting and can be dragged. Use Pi’s tool shortcut (Ctrl+O by default) to expand tool output and long subagent messages. Reports and messages longer than seven wrapped lines show the first six lines by default.
 - In the task tree, press **S** to choose which tasks to stop. Select a branch or all running tasks with ↑ and ↓, then press Enter to confirm. Stopping a task also stops its descendants.
 
 Ask the parent agent to send follow-up instructions.

@@ -72,7 +72,7 @@ export class Transcript extends Container {
                   )
                   .join("\n");
           const text = stripTerminalSequences(raw).replace(
-            /^<subagent_context>\nID: [a-z0-9]{6}\nParent ID: [a-z0-9]{6}\n<\/subagent_context>\n<task>\n([\s\S]*)\n<\/task>$/,
+            /^<subagent_context>\nID: [a-z0-9]{6}\nParent ID: [a-z0-9]{6}\n(?:[\s\S]*?\n)?<\/subagent_context>\n<task>\n([\s\S]*)\n<\/task>$/,
             "$1",
           );
           const skill = parseSkillBlock(text);

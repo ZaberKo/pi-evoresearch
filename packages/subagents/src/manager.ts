@@ -172,7 +172,8 @@ export class Manager implements AgentManager {
       id,
       parent_id: parentId,
       agent_type: params.agent_type ?? "general",
-      description: params.description,
+      // Completion messages and session names use this as a one-line title.
+      description: params.description.trim().replace(/\s+/g, " "),
       status: "running",
       session_id: log.getSessionId(),
       session_file: log.getSessionFile(),

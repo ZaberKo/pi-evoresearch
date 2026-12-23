@@ -39,7 +39,7 @@ pi install ./packages/subagents
 | ↑ ↓ | 在任务树中切换任务，在对话中逐行滚动 |
 | PgUp / PgDn | 在当前栏翻页，鼠标滚轮可直接滚动对话 |
 | Enter 或 Tab | Enter 进入对话，Tab 在两栏间切换 |
-| Home / End | 跳到开头或末尾。对话也支持 Ctrl+Home 和 Ctrl+End，跳到底部恢复跟随 |
+| Home / End | 跳到开头或末尾。Ctrl+Home 和 Ctrl+End 只作用于对话，两栏同时显示时在任务树中也可使用，跳到底部恢复跟随 |
 | Pi 的工具展开键，默认 Ctrl+O | 展开或折叠工具输出、长消息、摘要和 skill |
 | S | 在任务树打开停止菜单，默认选中取消 |
 | Esc | 从对话或停止菜单返回任务树，在任务树中退出全屏 |

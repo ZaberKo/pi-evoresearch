@@ -300,6 +300,12 @@ export async function showAgents(
         } else if (up || down) move(up ? -1 : 1);
         else if (matchesKey(data, "home")) move(-Infinity);
         else if (matchesKey(data, "end")) move(Infinity);
+        // The conversation beside the tree can be scrolled with the mouse and
+        // shows these keys, so they must work without switching panes.
+        else if (left && bindings.matches(data, "tui.altScreen.top"))
+          conversation.scroll(-Infinity);
+        else if (left && bindings.matches(data, "tui.altScreen.bottom"))
+          conversation.scroll(Infinity);
         else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
           const delta = matchesKey(data, "pageUp") ? -capacity : capacity;
           first += delta;
@@ -400,13 +406,17 @@ export async function showAgents(
               conversation.expanded ? "Collapse" : "Expand",
               3,
             ]);
-          if (
-            !reading &&
-            (rows[selected]!.agent.status !== "stopped" ||
-              tasks.current.running)
-          )
-            keys.push(["S", "Stop…", 3]);
+          // The first option is Cancel.
+          const scopes = reading ? 0 : stopOptions(rows, selected).length - 1;
+          const stoppable = rows[selected]!.agent.status !== "stopped";
+          const stopKey: Shortcut = ["S", stoppable ? "Stop" : "Stop all", 3];
+          if (scopes) keys.push(stopKey);
           keys.push(["Esc", reading ? "Tasks" : "Back", 0]);
+          if (scopes > 1) {
+            stopKey[1] = "Stop selected or all";
+            if (visibleWidth(shortcutHints(theme, keys, Infinity)) >= width)
+              stopKey[1] = "Stop";
+          }
         }
         return shortcutHints(theme, keys, width - 1);
       }

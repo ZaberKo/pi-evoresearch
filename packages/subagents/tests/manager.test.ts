@@ -290,6 +290,21 @@ it("does not start a model request when stopped during asynchronous input prepar
   expect(fake.state.callCount).toBe(0);
 });
 
+it("keeps task titles on one line in completion messages", async () => {
+  const { manager, fake, log } = await fixture();
+  fake.setResponses([reply("done"), reply("noted")]);
+  const child = manager.spawn(manager.rootId, {
+    description: "Review the\n  cache key ",
+    task: "inspect changes",
+  });
+  expect(child.description).toBe("Review the cache key");
+  await vi.waitFor(() =>
+    expect(JSON.stringify(log.getBranch())).toContain(
+      `Subagent ${child.id} finished.\\nReview the cache key\\ndone`,
+    ),
+  );
+});
+
 it("drains a nested result before returning the outer completion", async () => {
   const { manager, spawn, fake, root } = await fixture();
   root.options.taskContext = "Keep shared files unchanged.";

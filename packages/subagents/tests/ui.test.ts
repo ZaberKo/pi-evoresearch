@@ -71,6 +71,21 @@ it("hides internal entries, strips terminal controls and folds long tool output"
   expect(view(true)).toContain("Line 19");
 });
 
+it("hides the agent IDs and any added instructions around a task", () => {
+  for (const extra of ["", "Treat the current worktree as read-only.\n"]) {
+    const log = SessionManager.inMemory();
+    log.appendMessage({
+      role: "user",
+      content: `<subagent_context>\nID: abc123\nParent ID: def456\n${extra}</subagent_context>\n<task>\nInspect the cache\n</task>`,
+      timestamp: 1,
+    });
+    const transcript = new Transcript(tui, process.cwd());
+    for (const entry of log.getBranch()) transcript.append(entry);
+    const text = stripTerminalSequences(transcript.render(80).join("\n"));
+    expect(text.trim()).toBe("Inspect the cache");
+  }
+});
+
 it("follows new messages only while reading the end of the conversation", () => {
   const log = SessionManager.inMemory();
   const message = (content: string) =>
@@ -157,8 +172,9 @@ it("requires explicit stop scope and preserves unrelated inactive sessions", asy
   const { panel, manager, stop, key, view } = await open();
   try {
     expect(view(105)).toContain(
-      "[↑↓] Select   [PgUp/PgDn] Page   [Enter] Read   [S] Stop…   [Esc] Back",
+      "[↑↓] Select   [PgUp/PgDn] Page   [Enter] Read   [S] Stop selected or all   [Esc] Back",
     );
+    expect(view(75)).toContain("[S] Stop   [Esc] Back");
     key(" ");
     key("a");
     expect(view()).not.toContain("Confirm");
@@ -479,6 +495,28 @@ it("names every counted state when they all fit and none otherwise", async () =>
         /^ Subagents 1\/8  ● 3  × 1  ! 1  ✓ 2  ■ 1 +(│|$)/,
       );
     expect(title(32)).toMatch(/^ Subagents 1\/8  ● 3  × 1  ! 1 … +$/);
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("jumps to either end of the conversation while the task tree has focus", async () => {
+  const { panel, view, key } = await open();
+  try {
+    view(132);
+    panel.handleMouse!({
+      type: "wheel",
+      wheelDelta: -3,
+      x: 100,
+      y: 10,
+    } as Parameters<NonNullable<Component["handleMouse"]>>[0]);
+    expect(view(132)).toContain("Jump to latest message · ctrl+end");
+    key("\x1b[1;5F");
+    expect(view(132)).not.toContain("Jump to latest");
+    key("\x1b[1;5H");
+    expect(view(132)).toContain("Jump to latest message · ctrl+end");
+    expect(view(132)).toContain("Subagents 1/8");
+    expect(view(132)).toContain("[Esc] Back");
   } finally {
     panel.dispose();
   }

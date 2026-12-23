@@ -11,6 +11,9 @@
 - Split the full-screen view into two equal panes.
 - Adapt to narrow terminals: drop key hints one at a time and keep Esc, add columns only while titles have room, and show state names for every count or for none.
 - Fix the selection highlight ending early on shortened titles.
+- Fix Ctrl+Home and Ctrl+End doing nothing while the task tree has focus beside the conversation.
+- Hide the agent IDs and added instructions around a task in every conversation, including those with host instructions.
+- Keep task titles on one line, so completion messages no longer show part of the title as the result.
 - Fix missing borders and broken rows while scrolling a conversation in terminals such as Rex.
 
 ## [0.1.0]
