@@ -1,6 +1,6 @@
 # 发布到 npm
 
-`pi-evoresearch`、`@zaberchann/pi-subagents` 和 `@zaberchann/pi-background-bash` 共用一个版本和 Git tag。根包依赖两个插件的精确版本。只安装根包时，Pi 就能加载这两个插件。Dashboard 随根包分发，不单独发布。
+`@zaberchann/pi-evoresearch`、`@zaberchann/pi-subagents` 和 `@zaberchann/pi-background-bash` 共用一个版本和 Git tag。根包依赖两个插件的精确版本。只安装根包时，Pi 就能加载这两个插件。Dashboard 随根包分发，不单独发布。
 
 ## 检查与打包
 
@@ -26,7 +26,7 @@ pnpm login --registry=https://registry.npmjs.org/
 pnpm whoami --registry=https://registry.npmjs.org/
 pnpm publish zaberchann-pi-background-bash-0.1.0.tgz --access public
 pnpm publish zaberchann-pi-subagents-0.1.0.tgz --access public
-pnpm publish pi-evoresearch-0.1.0.tgz --access public
+pnpm publish zaberchann-pi-evoresearch-0.1.0.tgz --access public
 ```
 
 如账号配置了其他默认 registry，发布时也要指定 `--registry=https://registry.npmjs.org/`。发布后在干净的 Pi 配置中按 README 的 npm 安装步骤验证 `/evoresearch help` 和两个技能。另用独立的 Pi 配置验证两个插件，避免重复注册。三个包都有 `pi-package` 关键词，可供 [Pi 插件市场](https://pi.dev/packages) 发现。

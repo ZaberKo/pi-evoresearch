@@ -34,6 +34,6 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version="${TAG#v}"
-          for package in zaberchann-pi-background-bash zaberchann-pi-subagents pi-evoresearch; do
+          for package in zaberchann-pi-background-bash zaberchann-pi-subagents zaberchann-pi-evoresearch; do
             pnpm publish "$package-$version.tgz" --access public --provenance --publish-wait-timeout 120000
           done

@@ -11,7 +11,7 @@ pi-evoresearch 在项目上并行尝试改进方案。Researcher 提出 proposal
 ```sh
 git lfs install
 pi install npm:pi-web-access
-pi install npm:pi-evoresearch
+pi install npm:@zaberchann/pi-evoresearch
 ```
 
 如果访问模型或搜索服务需要代理，请在启动 Pi 前[配置代理环境变量](configuration.md#模型和联网工具的代理)。

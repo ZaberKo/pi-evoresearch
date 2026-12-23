@@ -43,13 +43,13 @@ git config --global user.email "you@example.com"
 ```sh
 git lfs install
 pi install npm:pi-web-access
-pi install npm:pi-evoresearch
+pi install npm:@zaberchann/pi-evoresearch
 ```
 
 <details>
 <summary>从源码安装</summary>
 
-安装 pnpm。将上面的最后一条命令替换为以下步骤。如果已安装 npm 版，先执行 `pi remove npm:pi-evoresearch`，避免重复加载。
+安装 pnpm。将上面的最后一条命令替换为以下步骤。如果已安装 npm 版，先执行 `pi remove npm:@zaberchann/pi-evoresearch`，避免重复加载。
 
 ```sh
 git clone https://github.com/ZaberKo/pi-evoresearch.git
@@ -68,7 +68,7 @@ pi install .
 #### 更新本机安装的扩展
 
 1. 更新前用 `/evoresearch stop` 停止研究。若涉及数据库升级，先停止共用该库的所有研究，并退出其他使用该库的 Pi 实例。
-2. 如果通过 npm 安装，执行 `pi update npm:pi-evoresearch`。如果从源码安装，更新扩展仓库后执行 `pnpm pi-sync`。
+2. 如果通过 npm 安装，执行 `pi update npm:@zaberchann/pi-evoresearch`。如果从源码安装，更新扩展仓库后执行 `pnpm pi-sync`。
 3. 重启 Pi。若收到升级提示，先执行 `/evoresearch migrate-db` 备份并升级数据库，再启动或连接研究。
 
 ### Docker

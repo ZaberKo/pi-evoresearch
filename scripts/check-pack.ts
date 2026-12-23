@@ -126,7 +126,10 @@ try {
   )
     throw new Error("Development files leaked into the package");
   const archives = [rootArchive];
-  const manifest = await checkReleaseFiles(rootArchive, "pi-evoresearch");
+  const manifest = await checkReleaseFiles(
+    rootArchive,
+    "@zaberchann/pi-evoresearch",
+  );
   if (process.env.RELEASE_TAG) {
     assert.match(process.env.RELEASE_TAG, /^v\d+\.\d+\.\d+$/);
     assert.equal(process.env.RELEASE_TAG, "v" + manifest.version);
@@ -151,7 +154,7 @@ try {
     const pkg = await checkReleaseFiles(path, name);
     assert.equal(pkg.version, manifest.version);
     assert.deepEqual(pkg.pi.extensions, ["./dist/index.js"]);
-    assert.ok(!pkg.dependencies?.["pi-evoresearch"]);
+    assert.ok(!pkg.dependencies?.[manifest.name]);
     overrides.push(
       "  " + JSON.stringify(name) + ": " + JSON.stringify("file:" + path),
     );
@@ -185,7 +188,7 @@ try {
       name: "evoresearch-package-probe",
       private: true,
       type: "module",
-      dependencies: { "pi-evoresearch": "file:" + rootArchive },
+      dependencies: { [manifest.name]: "file:" + rootArchive },
     }),
   );
   // pnpm 11+ reads build approval from the workspace configuration, not package.json.
@@ -223,7 +226,7 @@ try {
     maxBuffer: 4 * 1024 * 1024,
   });
   const packageRoot = await realpath(
-    join(consumer, "node_modules", "pi-evoresearch"),
+    join(consumer, "node_modules", manifest.name),
   );
   // The extension must not be able to find a local Pi peer, including through
   // pnpm's internal dependency layout. Runtime tests below enter via Pi instead.

@@ -43,13 +43,13 @@ If switching from a source installation, find the checkout with `pi list` and un
 ```sh
 git lfs install
 pi install npm:pi-web-access
-pi install npm:pi-evoresearch
+pi install npm:@zaberchann/pi-evoresearch
 ```
 
 <details>
 <summary>Install from source</summary>
 
-Install pnpm and replace the last command above with the steps below. If you already installed the npm package, run `pi remove npm:pi-evoresearch` first to avoid loading both copies.
+Install pnpm and replace the last command above with the steps below. If you already installed the npm package, run `pi remove npm:@zaberchann/pi-evoresearch` first to avoid loading both copies.
 
 ```sh
 git clone https://github.com/ZaberKo/pi-evoresearch.git
@@ -68,7 +68,7 @@ pi install .
 #### Update a local installation
 
 1. Use `/evoresearch stop` to stop research before updating. For a database upgrade, stop all research sharing that database and close other Pi instances using it.
-2. Run `pi update npm:pi-evoresearch`. For a source installation, update the checkout and run `pnpm pi-sync`.
+2. Run `pi update npm:@zaberchann/pi-evoresearch`. For a source installation, update the checkout and run `pnpm pi-sync`.
 3. Restart Pi. If prompted, run `/evoresearch migrate-db` to back up and upgrade the database before starting or attaching.
 
 ### Docker

@@ -16,7 +16,7 @@ import {
 // These plugins are installed explicitly with role-specific capabilities.
 // Loading a second copy via Pi settings would shadow the guarded tools.
 const managedPackages = new Set([
-  "pi-evoresearch",
+  "@zaberchann/pi-evoresearch",
   "pi-subagents",
   "@zaberchann/pi-subagents",
   "@zaberchann/pi-background-bash",

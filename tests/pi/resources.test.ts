@@ -42,7 +42,7 @@ function fixture(globalSettings: object, projectSettings = {}) {
   };
 }
 it.each([
-  "pi-evoresearch",
+  "@zaberchann/pi-evoresearch",
   "pi-subagents",
   "@zaberchann/pi-subagents",
   "@zaberchann/pi-background-bash",
