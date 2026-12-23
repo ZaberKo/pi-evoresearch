@@ -14,6 +14,10 @@
 - Fix Ctrl+Home and Ctrl+End doing nothing while the task tree has focus beside the conversation.
 - Hide the agent IDs and added instructions around a task in every conversation, including those with host instructions.
 - Keep task titles on one line, so completion messages no longer show part of the title as the result.
+- Tell each subagent that its final response goes to its parent, and tell forks how to use the copied conversation.
+- Report when a subagent finishes without a final response.
+- List the available agent types, including `fork`, under a heading in the `subagent_spawn` description.
+- Explain how to fix unknown agent types, models and IDs in tool errors.
 - Fix missing borders and broken rows while scrolling a conversation in terminals such as Rex.
 
 ## [0.1.0]

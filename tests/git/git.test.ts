@@ -111,6 +111,9 @@ it("rejects symlink escape even when the target does not exist", async () => {
   const root = await directory();
   await symlink("/not-present-outside-file", join(root, "link"));
   await expect(safePath(root, "link")).rejects.toThrow("Symlink escapes");
+  await expect(safePath(root, "/not-present-outside-file")).rejects.toThrow(
+    `Path escapes workspace: /not-present-outside-file. Use a path inside ${root}.`,
+  );
   await expect(safePath(root, "link/child", false)).rejects.toThrow(
     "Symlink escapes",
   );

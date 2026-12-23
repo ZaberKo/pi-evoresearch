@@ -48,8 +48,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
           filters: Type.Optional(
             Type.Record(Type.String(), Type.Unknown(), {
               description:
-                filterDescription +
-                ". Timestamp bounds such as $gte and $lt use Unix milliseconds. $eq:null checks for a null value. $exists checks whether a nested result field is present.",
+                "Conditions on the filterable fields listed in the tool description. Timestamp bounds such as $gte and $lt use Unix milliseconds. $eq:null checks for a null value. $exists checks whether a nested result field is present.",
             }),
           ),
           sort: Type.Optional(
@@ -134,8 +133,11 @@ export function queryTools(q: Queries): ToolDefinition[] {
     {
       name: "get_result_frontier",
       label: "Result frontier",
-      description:
-        "Compare the prepared baseline and completed Workers, including inherited Workers, using the spec's primary objective directions. Read report_path with git show <commit>:<path>. Return all tied best results or the Pareto front in pages of up to 30, without choosing parents or checking task constraints written in prose. Each item has source baseline/worker; baseline has worker_id null. Copy next_cursor unchanged to continue the original snapshot; null means finished. Omit cursor to query current results. Oversized pages omit auxiliary data first, then run numbers or entire results if needed. Inspect the baseline files or call get_worker for individual results.",
+      description: `Compare the prepared baseline and completed Workers, including inherited Workers, using the spec's primary objective directions.
+- Returns all tied best results or the Pareto front. It does not choose parents or check task constraints written in prose.
+- Each item's source is baseline or worker. The baseline has worker_id null. Read report_path with git show <commit>:<path>.
+- Pages contain up to 30 items. Copy next_cursor unchanged to continue the original snapshot. null means finished. Omit cursor to query current results.
+- Oversized pages omit auxiliary data first, then run numbers or entire results if needed. Inspect the baseline files or call get_worker for individual results.`,
       parameters: Type.Object(
         {
           cursor: Type.Optional(

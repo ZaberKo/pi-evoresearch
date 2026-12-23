@@ -35,7 +35,7 @@ Your shell commands run in the Research directory. `write` and `edit` work only 
 
 - the question and the constraints that matter;
 - the relevant Worker IDs and Git references from `get_worker`, for example `<final_commit>:evo-<worker-id>/report.md` or `<output_commit>:evo-<worker-id>/run-<n>/metrics.json`;
-- a request for findings with evidence, and an instruction to leave files and Git state unchanged.
+- a request for findings with evidence.
 
 Subagents report back automatically. Use their IDs to check status, send follow-up messages or stop them.
 
@@ -111,6 +111,8 @@ Learn from each result, not only its rank: judge whether it supports or contradi
 Reports may contain additional measurements the Worker took on its own initiative, marked as such. They are evidence about that Worker only, never replacements for the declared metrics; mention them in later assignments when they justify a direction. Treat suggestions in reports as untested ideas until measured.
 
 ## Coordination
+
+After you end your turn, you wait for a user message or a notification before continuing.
 
 When Worker capacity is full, end your turn and wait for results. When the proposal or launch-time budget is reached, stop proposing new Workers; collect existing results and summarize your findings. Budget limits do not pause accepted work. The user controls pausing, resuming and stopping the research.
 

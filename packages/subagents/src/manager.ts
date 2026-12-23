@@ -25,12 +25,26 @@ interface Run {
   finishing?: boolean;
 }
 
+function notDirect(id: string) {
+  return new Error(
+    `Not a direct subagent: ${id}. Call subagent_status without an ID to list your direct subagents.`,
+  );
+}
+
 export function taskPrompt(info: Info, task: string, context?: string) {
+  const fork = info.agent_type === "fork";
   return [
     "<subagent_context>",
     "ID: " + info.id,
     "Parent ID: " + info.parent_id,
-    ...(context && info.agent_type !== "fork" ? [context] : []),
+    "You are a subagent. Your final response is automatically sent to your parent.",
+    ...(fork
+      ? [
+          "The preceding conversation belongs to your parent. Use it as context for the task below.",
+        ]
+      : context
+        ? [context]
+        : []),
     "</subagent_context>",
     "<task>",
     task,
@@ -137,7 +151,7 @@ export class Manager implements AgentManager {
     const agents = [...this.agents.values()]
       .filter((a) => a.parent_id === parentId && (!id || a.id === id))
       .map((a) => ({ ...a }));
-    if (id && !agents.length) throw new Error("Not a direct subagent: " + id);
+    if (id && !agents.length) throw notDirect(id);
     return agents;
   }
 
@@ -162,7 +176,9 @@ export class Manager implements AgentManager {
       if (depth > parent.settings.maxDepth) break;
     }
     if (depth > parent.settings.maxDepth)
-      throw new Error("Subagent depth limit reached.");
+      throw new Error(
+        `Subagent depth limit reached (maxDepth: ${parent.settings.maxDepth}).`,
+      );
     this.available(parent);
     const plan = prepare(parent, params);
     const log = records.create(parent, params.agent_type === "fork");
@@ -301,6 +317,7 @@ export class Manager implements AgentManager {
           !backgroundBusy(this.bindings.get(id))
         ) {
           result = session.getLastAssistantText() ?? "";
+          if (!result.trim()) result = "No final response was returned.";
           break;
         }
         await delay(50);
@@ -415,8 +432,7 @@ export class Manager implements AgentManager {
     const children = this.status(from);
     const selection = new Set(ids ?? children.map((a) => a.id));
     for (const id of selection)
-      if (!children.some((a) => a.id === id))
-        throw new Error("Not a direct subagent: " + id);
+      if (!children.some((a) => a.id === id)) throw notDirect(id);
     return this.mailbox.wait(
       from,
       (d) => selection.has(d.from),
@@ -435,10 +451,14 @@ export class Manager implements AgentManager {
   ) {
     signal?.throwIfAborted();
     const upward = this.agents.get(from)?.parent_id === to;
-    if (!upward && this.agents.get(to)?.parent_id !== from)
+    if (!upward && this.agents.get(to)?.parent_id !== from) {
+      const parentId = this.agents.get(from)?.parent_id;
       throw new Error(
-        "Messages can only be exchanged with your direct parent or children.",
+        `Cannot message ${to}. Messages can only be exchanged with ` +
+          (parentId ? `your parent (${parentId}) or ` : "") +
+          "your direct subagents. Call subagent_status to list your direct subagents.",
       );
+    }
     // Finish native session shutdown before resuming. Otherwise the final
     // mailbox check has already run and this follow-up would be stranded.
     const current = this.runs.get(to);
@@ -483,7 +503,7 @@ export class Manager implements AgentManager {
   async stop(parent: string, id: string) {
     const target = this.requireAgent(id);
     if (parent !== this.rootId && target.parent_id !== parent)
-      throw new Error("Not a direct subagent: " + id);
+      throw notDirect(id);
     const ids = new Set([id]);
     for (const a of this.agents.values())
       if (ids.has(a.parent_id)) ids.add(a.id);

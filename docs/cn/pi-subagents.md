@@ -77,7 +77,7 @@ pnpm --filter @zaberchann/pi-subagents dev:fixtures --light
 - `explorer` 负责调查，`reviewer` 负责独立审查。两者禁用 `edit` 和 `write`。提示词要求 Bash 只用于读取和检查，但 Bash 仍有写入能力。
 - `fork` 复制父级对话和系统提示词。用 `task` 指定后续工作。
 
-子 Agent 与父级共用工作目录。并行委派时，避免让多个任务同时修改同一文件。首次任务消息用 `<subagent_context>` 和 `<task>` 标记自身 ID、父 ID 和任务。通信 ID 由六位小写字母和数字组成，在同一棵树中唯一。Pi 的 Session ID 沿用原生格式。
+子 Agent 与父级共用工作目录。并行委派时，避免让多个任务同时修改同一文件。首次任务消息用 `<subagent_context>` 说明自身 ID、父 ID，以及最终回复会自动发给父级，用 `<task>` 标记任务。Fork 还会被告知前面的对话属于父级，只作为任务的上下文。子 Agent 没有最终回复时，完成通知会注明。通信 ID 由六位小写字母和数字组成，在同一棵树中唯一。Pi 的 Session ID 沿用原生格式。
 
 在 EvoResearch 中，新建的非 Fork 子会话会在首条消息的 `<subagent_context>` 中收到所属角色的文件操作限制。嵌套委派也沿用这些限制。Fork 保留父级上下文，不重复追加。独立使用插件时不会加入研究角色的提示。
 

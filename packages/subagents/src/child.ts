@@ -20,7 +20,10 @@ function resolveModel(parent: Sender, value: string | undefined) {
   const provider = sep < 0 ? model.provider : value.slice(0, sep);
   const id = sep < 0 ? value : value.slice(sep + 1);
   const found = modelRegistry.find(provider, id);
-  if (!found) throw new Error("Unknown model: " + provider + "/" + id);
+  if (!found)
+    throw new Error(
+      `Unknown model: ${provider}/${id}. Specify provider/model, or a model ID from the parent's provider. Without a model, the agent's configured model or the parent's model is used.`,
+    );
   return found;
 }
 
@@ -33,7 +36,10 @@ export function prepare(
   const agent = fork
     ? undefined
     : parent.definitions.find((def) => def.name === name);
-  if (!agent && !fork) throw new Error("Unknown subagent type: " + name);
+  if (!agent && !fork)
+    throw new Error(
+      `Unknown subagent type: ${name}. Available types: ${[...parent.definitions.map((def) => def.name), "fork"].join(", ")}.`,
+    );
   const model = resolveModel(parent, task.model ?? agent?.model);
   const effort = task.effort ?? agent?.effort;
   const thinkingLevel =

@@ -57,18 +57,24 @@ export function registerTools(
     label: "Start subagent",
     description: spawnDescription,
     prepareLoadout() {
-      const list = definitions()
-        .map((d) => `${d.name}: ${d.description}`)
-        .join("\n");
+      const list = definitions().map((d) => `- ${d.name}: ${d.description}`);
       return {
-        descriptions: { subagent_spawn: [spawnDescription, list].join("\n") },
+        descriptions: {
+          subagent_spawn: [
+            spawnDescription,
+            "",
+            "Available agent types:",
+            ...list,
+            "- fork: Continue from a copy of your conversation and system prompt.",
+          ].join("\n"),
+        },
       };
     },
     parameters: Type.Object(
       {
         agent_type: Type.Optional(
           nonempty(
-            "Agent name (default: general). Named agents start without your conversation. Use 'fork' to copy your conversation and system prompt.",
+            "Agent type (default: general). Every type except fork starts without your conversation.",
           ),
         ),
         description: nonempty("Short title for this task."),
@@ -118,7 +124,7 @@ export function registerTools(
     prepareArguments: prepareWait,
     label: "Send a message",
     description:
-      "Send a message to your parent or a direct subagent. Busy agents receive messages after their turn unless already waiting for them. A message resumes an idle, failed or interrupted subagent. Stopped subagents cannot resume.",
+      "Send a message to your parent or a direct subagent. A running agent receives it after finishing its current work, or immediately if it is already waiting for your message. A message resumes an idle, failed or interrupted subagent. Stopped subagents cannot resume.",
     parameters: Type.Object(
       {
         id,

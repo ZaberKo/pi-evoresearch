@@ -89,7 +89,7 @@ export function roleGuard(
         )
       )
         throw new Error(
-          "Worker tasks use their own worktree and execution results, not research population queries.",
+          "Worker tasks use their own worktree and experiment results, not research population queries.",
         );
       if (helper && RESEARCH_MUTATIONS.has(event.toolName))
         throw new Error(
@@ -97,7 +97,7 @@ export function roleGuard(
         );
       if (role === "reviewer" && !REVIEWER_TOOLS.has(event.toolName))
         throw new Error(
-          "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
+          `${event.toolName} is unavailable during review. Reviews are read-only: inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.`,
         );
       if (
         role === "worker" &&
@@ -178,9 +178,11 @@ export function roleGuard(
             experimentRelativePath(current) + "/",
           );
           if (rel.startsWith(".evoresearch/"))
-            throw new Error("Research state cannot be edited");
+            throw new Error("Research state cannot be edited: " + rel);
           if (isResearchRecordPath(rel) && !ownRecord)
-            throw new Error("Ancestor records are immutable");
+            throw new Error(
+              `Baseline and ancestor records are read-only: ${rel}. Write your own records in ${experimentRelativePath(current)}/.`,
+            );
         }
       }
       if (

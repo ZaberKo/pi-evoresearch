@@ -564,7 +564,7 @@ export class ResearchService {
           fail(
             "Worker capacity full (max_concurrent_workers=" +
               research.limits.max_concurrent_workers +
-              "). No proposal was accepted. Wait for Workers and their process cleanup to finish, then retry.",
+              "). No proposal was accepted. A slot stays occupied until its Worker and process cleanup finish. End your turn to wait for Worker notifications.",
             "capacity_full",
           );
         const paths = workerPaths(m.research.directory, workerId);
@@ -895,7 +895,9 @@ export class ResearchService {
           fail("Review changed during experiment admission; retry the request");
         const runs = this.store.evaluations(this.researchId, workerId);
         if (runs.some((run) => unsettledStatuses.includes(run.status)))
-          fail("Worker already has an execution");
+          fail(
+            "This Worker already has an unfinished experiment. Use bash_job to check it and wait for its final status.",
+          );
         const evaluationLimit = evaluationCapacityLimit(m.research.limits);
         if (
           evaluationLimit !== null &&
@@ -1199,7 +1201,9 @@ export class ResearchService {
     const validated = await this.validateWorker(workerId, "completion");
     const evaluations = this.store.evaluations(this.researchId, workerId);
     if (evaluations.some((run) => unsettledStatuses.includes(run.status)))
-      fail("Finish or resolve all executions before closing this Worker");
+      fail(
+        "Finish or stop all experiments and wait for their final status before completing this Worker.",
+      );
     let result: ExperimentResult | null = null;
     if (status === "completed") {
       const { retained, selected } = await selectResultRuns(

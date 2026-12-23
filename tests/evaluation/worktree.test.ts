@@ -97,10 +97,14 @@ it("treats .gitignore'd files as non-candidate content and protects ancestor rec
   const ancestor = "evo-abcdefghijkl";
   await mkdir(join(w.worktree_path, ancestor));
   await writeFile(join(w.worktree_path, ancestor, "report.md"), "overwrite");
-  await expect(validateWorktree(w)).rejects.toThrow("Ancestor records");
+  await expect(validateWorktree(w)).rejects.toThrow(
+    "Baseline and ancestor records are read-only",
+  );
   git(w.worktree_path, "add", ancestor);
   git(w.worktree_path, "commit", "--quiet", "-m", "ancestor");
-  await expect(validateWorktree(w)).rejects.toThrow("Ancestor records");
+  await expect(validateWorktree(w)).rejects.toThrow(
+    "Baseline and ancestor records are read-only",
+  );
 });
 
 it("protects uncommitted assignment changes and permits report-only finalization", async () => {
@@ -224,7 +228,7 @@ it("keeps parent and grandparent records unchanged in independent child worktree
   git(grandchild.worktree_path, "add", experimentRelativePath(parent));
   git(grandchild.worktree_path, "commit", "--quiet", "-m", "mutate ancestor");
   await expect(validateWorktree(grandchild)).rejects.toThrow(
-    "Ancestor records are immutable",
+    "Baseline and ancestor records are read-only",
   );
 });
 
@@ -332,6 +336,6 @@ it("protects inherited baseline files from Worker edits", async () => {
   await createWorktree(f.task, w);
   await writeFile(join(w.worktree_path, f.branch, "result.json"), "tampered");
   await expect(validateWorktree(w)).rejects.toThrow(
-    "Ancestor records are immutable",
+    "Baseline and ancestor records are read-only",
   );
 });

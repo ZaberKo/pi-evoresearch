@@ -255,7 +255,10 @@ export class BackgroundJobs {
     const custom = this.options.adapter?.prepare(input);
     signal?.throwIfAborted();
     await this.load();
-    if (this.closing) throw new Error("Background tasks are closing.");
+    if (this.closing)
+      throw new Error(
+        "This session is closing. Background tasks are no longer available.",
+      );
     const environment = this.environment(env);
     const jobId = "job_" + id();
     const record: JobRecord = {
@@ -483,7 +486,10 @@ export class BackgroundJobs {
   private async job(jobId: string): Promise<Job> {
     await this.load();
     const job = this.jobs.get(jobId);
-    if (!job) throw new Error("Unknown task in this session: " + jobId);
+    if (!job)
+      throw new Error(
+        `Unknown task in this session: ${jobId}. Use bash_job({action: "list", include_finished: true}) to find task IDs.`,
+      );
     return job;
   }
   async get(jobId: string, wait = 0, signal?: AbortSignal) {

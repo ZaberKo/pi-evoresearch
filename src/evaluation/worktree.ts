@@ -9,6 +9,10 @@ import {
 } from "../worker-paths.js";
 import { fail } from "../util.js";
 
+function readOnlyRecord(path: string, parentCommit: string) {
+  return `Baseline and ancestor records are read-only: ${path}. Preserve any content you need elsewhere, then make this path match parent commit ${parentCommit}.`;
+}
+
 /** Only uncommitted changes detected on the launch revision permit cleanup advice. */
 export class PendingRunChanges extends Error {
   constructor(
@@ -79,7 +83,9 @@ export async function validateWorktree(
     ]);
   } catch (error) {
     if ((error as { code?: unknown }).code === 1)
-      fail("Worker HEAD must descend from its fixed parent commit");
+      fail(
+        `Worker HEAD ${commit} must descend from its parent commit ${w.parent_commit}. Preserve your current work, then reapply your changes on top of the parent commit.`,
+      );
     throw error;
   }
   // Parents were validated under this frozen task; check only this child's changes.
@@ -100,9 +106,10 @@ export async function validateWorktree(
   );
   const records = experimentRelativePath(w) + "/";
   for (const p of changed) {
-    if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
+    if (p.startsWith(".evoresearch/"))
+      fail("Research state cannot be edited: " + p);
     if (isResearchRecordPath(p) && !p.startsWith(records))
-      fail("Ancestor records are immutable: " + p);
+      fail(readOnlyRecord(p, w.parent_commit));
     try {
       await safePath(w.worktree_path, p);
     } catch (e) {
@@ -126,8 +133,7 @@ export async function validateWorktree(
       );
     if (entry.startsWith("160000 ") && changed.has(filename))
       fail(
-        "Changed submodules require an explicit supported evaluation adapter: " +
-          filename,
+        `Submodule changes are not supported: ${filename}. Preserve any work you need, then make this path match parent commit ${w.parent_commit}.`,
       );
   }
   await checkIndexFlags(w);
@@ -192,9 +198,10 @@ export async function validateWorktree(
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
-    if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
+    if (p.startsWith(".evoresearch/"))
+      fail("Research state cannot be edited: " + p);
     if (isResearchRecordPath(p) && !p.startsWith(records))
-      fail("Ancestor records are immutable: " + p);
+      fail(readOnlyRecord(p, w.parent_commit));
 
     try {
       await safePath(w.worktree_path, p);

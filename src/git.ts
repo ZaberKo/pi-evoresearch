@@ -79,7 +79,8 @@ export async function safePath(
   mustExist = true,
 ): Promise<string> {
   const target = resolve(root, path);
-  if (!inside(root, target)) fail("Path escapes workspace");
+  if (!inside(root, target))
+    fail(`Path escapes workspace: ${target}. Use a path inside ${root}.`);
   const rootReal = await realpath(root);
   let current = rootReal;
   for (const part of relative(resolve(root), target)
@@ -96,13 +97,21 @@ export async function safePath(
     }
     if (stat.isSymbolicLink()) {
       const destination = resolve(dirname(next), await readlink(next));
-      if (!inside(rootReal, destination)) fail("Symlink escapes workspace");
+      if (!inside(rootReal, destination))
+        fail(
+          `Symlink escapes workspace: ${next} points to ${destination}, outside ${root}.`,
+        );
       try {
         current = await realpath(next);
       } catch {
-        fail("Cannot verify dangling or cyclic symlink inside workspace");
+        fail(
+          "Cannot verify dangling or cyclic symlink inside workspace: " + next,
+        );
       }
-      if (!inside(rootReal, current)) fail("Symlink escapes workspace");
+      if (!inside(rootReal, current))
+        fail(
+          `Symlink escapes workspace: ${next} points to ${current}, outside ${root}.`,
+        );
     } else current = next;
   }
   if (mustExist) await lstat(target);

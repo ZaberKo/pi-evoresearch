@@ -982,8 +982,8 @@ it("rejects non-finite auxiliary JSON numbers", async () => {
   const f = await serviceFixture();
   expect(() =>
     readMetrics(
-      '{"primary":{"loss":0},"auxiliary":{"observation":{"overflow":1e999}}}',
+      '{"primary":{"loss":0},"auxiliary":{"observation":{"overflow":[1,1e999]}}}',
       { task: researchTask(f.s) },
     ),
-  ).toThrow("finite JSON");
+  ).toThrow("auxiliary.observation.overflow[1] is Infinity");
 });

@@ -238,7 +238,7 @@ it("rejects tampered sources and unresolved executions", async () => {
   await expect(f.build()).rejects.toThrow("Metrics changed");
   await writeFile(path, original);
   await f.run(0, "unknown");
-  await expect(f.build()).rejects.toThrow("resolve all executions");
+  await expect(f.build()).rejects.toThrow("wait for their final status");
 });
 
 it("requires an archived run on the delivered branch and rejects changed measurements", async () => {

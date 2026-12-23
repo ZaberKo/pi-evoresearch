@@ -69,6 +69,8 @@ export async function validateWorkerState(
     assignment.replaceAll("\r\n", "\n") !==
     worker.assignment.content.replaceAll("\r\n", "\n")
   )
-    fail("Assignment differs from accepted assignment");
+    fail(
+      `${worker.assignment.file_path} differs from the accepted assignment. Restore the exact assignment text from your task message, then commit the file.`,
+    );
   return current;
 }

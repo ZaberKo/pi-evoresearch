@@ -1,5 +1,11 @@
 # EvoResearch
 
+## [Unreleased]
+
+- Name the affected path, field, commit or tool in validation and permission errors, and explain how to continue without losing work.
+- Tell the Researcher what it waits for after ending its turn.
+- Shorten the `list_workers` declaration and divide the `get_result_frontier` description into points.
+
 ## [0.1.0]
 
 - Prepare a baseline and define the search task, metrics and evaluation rules with Pi skills.

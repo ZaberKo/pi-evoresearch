@@ -120,7 +120,7 @@ it("keeps one Worker active across repeated runs and allocates unpadded run numb
       "node src/model.js",
       "overlapping-execution",
     ),
-  ).rejects.toThrow("already has an execution");
+  ).rejects.toThrow("already has an unfinished experiment");
   f.service.evaluationProcess(
     second.evaluation_id,
     999999999,

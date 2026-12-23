@@ -70,7 +70,9 @@ describe("Worker edit boundaries", () => {
     });
     expect(await edit(ancestor + "/report.md")).toMatchObject({
       block: true,
-      reason: expect.stringContaining("Ancestor records"),
+      reason: expect.stringContaining(
+        "Baseline and ancestor records are read-only",
+      ),
     });
   });
 });
@@ -163,7 +165,7 @@ describe("explicit background evaluation authority", () => {
         ),
       ).toMatchObject({
         block: true,
-        reason: expect.stringContaining("Reviewer cannot use this tool"),
+        reason: expect.stringContaining("unavailable during review"),
       });
   });
 

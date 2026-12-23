@@ -54,6 +54,8 @@ Switching conversations with `/new`, `/resume` or `/fork` leaves tasks in saved 
 - `explorer` investigates a question. `reviewer` checks changes. Both disable `edit` and `write` and instruct the agent to use Bash only for inspection. Shell access still permits writes.
 - `fork` copies the parent conversation and system prompt. Use the task to explain what to do next.
 
+The first message tells each subagent its ID, its parent's ID and that its final response goes to the parent. A fork is also told to use the copied conversation as context for its task.
+
 Subagents share the parent's working directory. Coordinate edits to avoid conflicts. Models and thinking levels default to the parent's settings. A tool argument takes precedence over the agent definition.
 
 ## Custom agents

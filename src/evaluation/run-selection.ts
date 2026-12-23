@@ -15,7 +15,9 @@ export async function selectResultRuns(
       ["starting", "running", "unknown"].includes(run.status),
     )
   )
-    fail("Finish or resolve all executions before completing this Worker");
+    fail(
+      "Finish or stop all experiments and wait for their final status before completing this Worker.",
+    );
 
   const approval = await implementationReview(
     worker,

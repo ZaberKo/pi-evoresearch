@@ -223,7 +223,10 @@ export function createBackgroundExtension(options: BackgroundOptions = {}) {
     timer.unref();
   };
   const bind = (ctx: ExtensionContext) => {
-    if (closing()) throw new Error("This background task owner is closing.");
+    if (closing())
+      throw new Error(
+        "This session is closing. Background tasks are no longer available.",
+      );
     const sessionId = ctx.sessionManager.getSessionId();
     if (owner && owner !== sessionId)
       throw new Error(
@@ -350,7 +353,7 @@ export function createBackgroundExtension(options: BackgroundOptions = {}) {
       executionMode: "sequential",
       label: "Background bash",
       description: `Run a non-interactive shell command in the background without & or nohup. No PTY.
-Returns the task ID (job_id), status and log path when available. The log contains stdout and stderr. If the read tool is available, use offset and limit to inspect selected lines.
+Returns the task ID (job_id), status and log path when available. Stdout and stderr are written only to the log and are not included in the result. If the read tool is available, use offset and limit to inspect selected lines.
 If wait expires, the task continues. Do not launch it again. While the task is active, you can end your turn and wait for a completion notice.
 Use bash_job with the job_id to check progress, wait or stop the task.
 Pi sends no periodic updates. If background_bash, bash_job get or bash_job stop returns the final status, Pi skips the separate notice. Listing tasks does not dismiss notices. Closing the session stops its tasks.`,

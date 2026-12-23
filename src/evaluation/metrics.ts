@@ -1,6 +1,6 @@
 import type { Metrics, TaskSpec } from "../protocol/index.js";
 import { validateMeasurement } from "../task/spec.js";
-import { fail } from "../util.js";
+import { errorMessage, fail } from "../util.js";
 
 /** JSON persistence writes -0 as 0; compare decoded evidence in that same form. */
 export function parseMeasurementJson(raw: string): unknown {
@@ -14,8 +14,8 @@ export function readMetrics(
   let value: unknown;
   try {
     value = parseMeasurementJson(raw);
-  } catch {
-    fail("metrics.json is not complete JSON");
+  } catch (error) {
+    fail("metrics.json is not complete JSON: " + errorMessage(error));
   }
   return validateMetrics(value, research);
 }
@@ -31,7 +31,7 @@ export function validateMetricValues(
   research: { task: TaskSpec },
 ): Metrics {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    fail("Invalid metrics object");
+    fail("metrics.json must contain a JSON object, not an array or null");
   const metrics = value as Metrics;
   if (
     Object.keys(metrics).sort().join(",") !== "auxiliary,primary" ||
@@ -73,13 +73,21 @@ export function validateMetricValues(
           JSON.stringify(research.task.auxiliary.map((o) => o.key)) +
           ". metrics.json accepts only declared observations; keep interpretation outside this file.",
       );
-  const observations: unknown[] = [metrics.auxiliary];
+  const observations: [path: string, value: unknown][] = [
+    ["auxiliary", metrics.auxiliary],
+  ];
   while (observations.length) {
-    const item = observations.pop();
+    const [path, item] = observations.pop()!;
     if (typeof item === "number" && !Number.isFinite(item))
-      fail("Auxiliary values must be finite JSON numbers");
+      fail(
+        `Auxiliary values must be finite JSON numbers: ${path} is ${item}. The value may exceed the JSON number range.`,
+      );
     if (item && typeof item === "object")
-      for (const value of Object.values(item)) observations.push(value);
+      for (const [key, value] of Object.entries(item))
+        observations.push([
+          Array.isArray(item) ? `${path}[${key}]` : `${path}.${key}`,
+          value,
+        ]);
   }
   return metrics;
 }

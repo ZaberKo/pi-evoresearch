@@ -305,6 +305,62 @@ it("keeps task titles on one line in completion messages", async () => {
   );
 });
 
+it("tells subagents who receives their reply and how a fork relates to its conversation", async () => {
+  const { manager, spawn, fake } = await fixture();
+  fake.setResponses([reply("one"), reply("two"), reply("root"), reply("root")]);
+  const children = [spawn(), spawn("fork")];
+  manager.detach();
+  await vi.waitFor(() => expect(manager.count()).toBe(2));
+  await vi.waitFor(() =>
+    expect(manager.all().every((a) => a.status === "idle")).toBe(true),
+  );
+  const [named, fork] = children.map(({ id }) =>
+    JSON.stringify(manager.entries(id)),
+  );
+  for (const text of [named, fork])
+    expect(text).toContain("automatically sent to your parent");
+  expect(named).not.toContain("preceding conversation");
+  expect(fork).toContain("The preceding conversation belongs to your parent.");
+});
+
+it("reports a missing final response in the completion and the status", async () => {
+  const { manager, spawn, fake, log } = await fixture();
+  fake.setResponses([reply(""), reply("noted")]);
+  const child = spawn();
+  await vi.waitFor(() =>
+    expect(JSON.stringify(log.getBranch())).toContain(
+      `Subagent ${child.id} finished.\\nExample\\nNo final response was returned.`,
+    ),
+  );
+  expect(manager.status(manager.rootId, child.id)[0]!.result).toBe(
+    "No final response was returned.",
+  );
+});
+
+it("explains how to correct rejected subagent requests", async () => {
+  const { manager, root, spawn, fake } = await fixture();
+  expect(() => spawn("explore")).toThrow(
+    "Unknown subagent type: explore. Available types: general, inspect, fork.",
+  );
+  expect(() => prepare(root, { model: "missing" })).toThrow(
+    "Unknown model: local/missing. Specify provider/model",
+  );
+  expect(() => manager.status(manager.rootId, "foobar")).toThrow(
+    "Not a direct subagent: foobar. Call subagent_status",
+  );
+  fake.setResponses([reply("one"), reply("two"), reply("root"), reply("root")]);
+  const a = spawn(),
+    b = spawn();
+  await expect(manager.send(a.id, b.id, "hello")).rejects.toThrow(
+    `your parent (${manager.rootId}) or your direct subagents`,
+  );
+  await expect(manager.send(manager.rootId, "foobar", "no")).rejects.toThrow(
+    "exchanged with your direct subagents",
+  );
+  root.settings.maxDepth = 0;
+  expect(() => spawn()).toThrow("depth limit reached (maxDepth: 0)");
+});
+
 it("drains a nested result before returning the outer completion", async () => {
   const { manager, spawn, fake, root } = await fixture();
   root.options.taskContext = "Keep shared files unchanged.";
