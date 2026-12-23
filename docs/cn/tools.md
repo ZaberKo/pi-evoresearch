@@ -166,9 +166,9 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 
 返回记录包含 `worker_id`、`status`、`branch`、`worktree_path`、`experiment_path`、`final_commit`、`report_path`、`result_path` 和 `result`；abandoned 的后两项为 null。返回内容超过 500,000 字符时省略内联的 `result`，保留 `result_path`。Git 和数据库仍保存完整结果。
 
-工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。执行前条件校验失败会返回错误，Worker 可处理后重试；开始保存后发生文件、Git 或保存结果核验错误，会终止 Worker，不让模型修复保存流程；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告保存失败可能留下文件或提交，不自动回滚 Git，也不跳过这些提交来重试完成。Researcher 交接文件及后台任务记录、日志的保存失败同样通知所属 Agent 退出。
+工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，随后登记 completed/abandoned 并将通知写入 inbox。执行前条件校验失败会返回错误，Worker 可处理后重试；开始保存后发生文件、Git 或保存结果核验错误，会终止 Worker，不让模型修复保存流程；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告保存失败可能留下文件或提交，不自动回滚 Git，也不跳过这些提交来重试完成。Researcher 交接文件及后台任务记录、日志的保存失败同样通知所属 Agent 退出。
 
-Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，Worker 终止，Git 提交保留，程序不会自动复用该提交重试。成功通知只在最终关闭登记时投递。通知给出分支名。未交付时附分配的 worktree 路径，目录可能尚未创建或已回收。完成和放弃通知给出最终提交和报告的 Git 引用，Researcher 用 `git show` 读取正文。单条完成通知超过 500,000 字符时，用 `result.json` 的 Git 引用替代内联结果。多条合并超限时，优先省略最大的内联结果并提示按 Worker ID 查询，保留其余结果。
+Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，Worker 终止，Git 提交保留，程序不会自动复用该提交重试。Worker 和相关 Reviewer 的进程清理得到确认后，框架释放 Worker 名额，再向 Researcher 投递结果。通知给出分支名。未交付时附分配的 worktree 路径，目录可能尚未创建或已回收。完成和放弃通知给出最终提交和报告的 Git 引用，Researcher 用 `git show` 读取正文。单条完成通知超过 500,000 字符时，用 `result.json` 的 Git 引用替代内联结果。多条合并超限时，优先省略最大的内联结果并提示按 Worker ID 查询，保留其余结果。
 
 如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付。最后回复有非空白内容时，通知在 `<last_response>` 内展示。错误原因和最后回复各预览至多 1,600 个原文字符，完整内容保存在 `last_error`。
 

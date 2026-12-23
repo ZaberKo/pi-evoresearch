@@ -134,7 +134,7 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 | 限制             | 来源                               | 占用与释放                                           |
 | ---------------- | ---------------------------------- | ---------------------------------------------------- |
 | 角色与子 Agent 的模型请求并发 | 配置 `llm.max_concurrent_requests` | 对话和摘要响应期间占用，结束后释放                     |
-| 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从 proposal 接受直到 Worker 进入终态；省略时默认 8   |
+| 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从接受 proposal 到 Worker 进入终态且相关进程清理完成。默认 8   |
 | 正式实验并行数   | 任务 `max_parallel_evaluations`    | 实际执行期间占用；省略或为 `null` 时沿用 Worker 上限 |
 
 等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；pause 阻止角色及其子 Agent 的新对话和摘要请求，已接纳的实验工具和后台任务仍可运行或完成。`api_error` Worker 仍占原 Worker 名额，Reviewer 不另占一个 Worker 名额。

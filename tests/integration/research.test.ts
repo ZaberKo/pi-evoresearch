@@ -119,18 +119,7 @@ export default function(pi){
    if(${refresh} && s.worker_launches===1 && rows.some(w=>w.status==='completed') && s.researcher_refresh_count===0)return call('refresh_researcher',{handoff:'# Saved handoff only in file'});
    if(s.worker_launches>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
    if(s.worker_launches===1&&!rows.some(w=>w.status==='completed'))return fauxAssistantMessage('Waiting for the accepted Worker.');
-   // Completion is recorded before process cleanup releases the Worker slot.
-   // Keep the deterministic model from launching against that transient state.
-   if(rows.some(w=>w.status==='completed')) {
-    const cleanupDb=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});
-    try {
-     const deadline=Date.now()+10000;
-     while(cleanupDb.prepare("SELECT 1 FROM agent_runtimes WHERE research_id=? AND role!='researcher' AND json_extract(data,'$.guard.cleanup.status')!='confirmed'").get(sid)) {
-      if(Date.now()>deadline) throw new Error('Worker process cleanup did not finish before the next proposal');
-      await new Promise(resolve=>setTimeout(resolve,25));
-     }
-    } finally {cleanupDb.close();}
-   }
+   // Launch immediately on the completion notice, even with a single Worker slot.
    return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,description:'Reproduce the prepared baseline result',assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
   }
   if(role==='reviewer'){

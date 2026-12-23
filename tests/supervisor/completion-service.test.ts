@@ -1,3 +1,6 @@
+import { pendingResearcherMessages } from "../../src/runner/notification-inbox.js";
+import { writeRoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { runtimeFixture } from "../support/runtime.js";
 import { workerToolOutput } from "../../src/roles/worker-output.js";
 import { Queries, MAX_WORKER_LIST_CHARS } from "../../src/store/queries.js";
 import { researchTask } from "../../src/task/index.js";
@@ -62,6 +65,66 @@ async function successfulExecution(
   );
   return finished.result;
 }
+
+it.each(["completed", "abandoned"] as const)(
+  "delivers the %s notice only once the next Worker can launch",
+  async (status) => {
+    const f = await serviceFixture();
+    const { db, s, service, w, actor } = f;
+    const rid = s.research_id;
+    db.mutate(rid, "limit", (m) => {
+      m.research.limits.max_concurrent_workers = 1;
+    });
+    const cleanup = (state: "pending" | "confirmed") =>
+      writeRoleRuntime(db, rid, w.worker_id, {
+        ...runtimeFixture("worker"),
+        worker_id: w.worker_id,
+        cleanup: { status: state },
+      });
+    cleanup("pending");
+    if (status === "completed") await successfulExecution(f);
+    await service.complete(
+      w.worker_id,
+      "Findings",
+      deliverySession,
+      "submit",
+      status,
+    );
+    service.closeWorker(w.worker_id, deliverySession, "close");
+    expect(db.worker(rid, w.worker_id).status).toBe(status);
+    const saved = db.messages(rid, true);
+    expect(saved).toMatchObject([
+      { kind: status === "completed" ? "result" : "worker_abandoned" },
+    ]);
+    expect(service.reservedWorkerIds().has(w.worker_id)).toBe(true);
+    expect(pendingResearcherMessages(db, rid)).toEqual([]);
+
+    const input = service.message("Please check the results", "queue", "input");
+    expect(pendingResearcherMessages(db, rid)).toMatchObject([
+      { kind: "user" },
+    ]);
+    service.acknowledge([input.result.message_id], actor, "ack-input");
+
+    cleanup("confirmed");
+    const pending = pendingResearcherMessages(db, rid);
+    expect(pending).toEqual(saved);
+    service.acknowledge(
+      pending.map((m) => m.message_id),
+      actor,
+      "ack",
+    );
+    const next = await service.launch(
+      null,
+      f.assignment,
+      "Next proposal",
+      null,
+      "next",
+      actor,
+    );
+    expect(next.result.worker_id).not.toBe(w.worker_id);
+    expect(pendingResearcherMessages(db, rid)).toEqual([]);
+  },
+);
 
 it.each(["completed", "abandoned"] as const)(
   "fails a run missing its log at archiving and still allows %s",

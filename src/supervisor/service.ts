@@ -243,6 +243,29 @@ export class ResearchService {
     this.store.saveMessage(m, msg);
     return msg;
   }
+  agentCleanupUnconfirmed(
+    role: Actor["role"],
+    workerId: string | undefined,
+    error?: string,
+  ) {
+    this.store.mutate(this.researchId, "agent_cleanup_unconfirmed", (m) => {
+      m.research.last_error = researchError(
+        "supervisor",
+        "cleanup",
+        error ?? "Agent cleanup could not be confirmed",
+      );
+      if (workerId) {
+        const target = role === "reviewer" ? "Reviewer for Worker" : "Worker";
+        this.notify(
+          m,
+          `Could not confirm process cleanup for ${target} ${workerId}. The Worker slot stays reserved until cleanup is confirmed. If this persists, ask the user to check the Supervisor error.`,
+          "cleanup_unconfirmed",
+          workerId,
+        );
+      }
+      return { role, worker_id: workerId, error };
+    });
+  }
   workerProblem(
     workerId: string,
     error: string,

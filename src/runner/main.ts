@@ -41,7 +41,11 @@ import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request, type Submit } from "./rpc.js";
-import { inboxMessageIds, NotificationInbox } from "./notification-inbox.js";
+import {
+  inboxMessageIds,
+  NotificationInbox,
+  pendingResearcherMessages,
+} from "./notification-inbox.js";
 import { errorMessage, hash, id, sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 import { SessionPublisher } from "./session-publisher.js";
@@ -239,8 +243,10 @@ async function runRoleWithStore(
         : undefined,
   });
   const activity = new AssistantActivity();
+  const pendingMessages = () =>
+    pendingResearcherMessages(store, research.research_id);
   const notifications = new NotificationInbox({
-    pending: () => store.messages(research.research_id, true),
+    pending: pendingMessages,
     canDeliver: canRequest,
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
     isClosing: () =>
@@ -655,7 +661,7 @@ async function runRoleWithStore(
         startPrompt(continuation);
       }
       if (role === "researcher") {
-        const pending = store.messages(research.research_id, true);
+        const pending = pendingMessages();
         if (canRequest()) await researcherInbox!.deliver(pending);
         // Native inputs keep their queue/steer behavior. Framework notifications
         // deliver one complete batch at settlement or on an idle wake-up.

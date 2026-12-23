@@ -1,9 +1,9 @@
+import { pendingResearcherMessages } from "../../src/runner/notification-inbox.js";
 import { runtimeFixture } from "../support/runtime.js";
 import {
   writeRoleRuntime,
   readRoleRuntime,
 } from "../../src/supervisor/role-runtime.js";
-import { patchWorker } from "../support/worker-state.js";
 import { vi, afterEach, expect, it } from "vitest";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -78,19 +78,34 @@ it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are
     "test",
     "test-reviewer",
   );
-  patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
-
+  const { service } = f.supervisor;
+  const pending = () => pendingResearcherMessages(f.store, f.s.research_id);
+  const worker = f.w.worker_id;
   writeRoleRuntime(f.store, f.s.research_id, f.w.worker_id, {
     ...runtimeFixture("worker"),
     worker_id: f.w.worker_id,
     cleanup: { status: "pending" as const },
   });
+  service.workerProblem(
+    worker,
+    "Review failed",
+    "running",
+    "reviewer",
+    "review",
+  );
+  expect(pending()).toMatchObject([{ kind: "worker_problem" }]);
+  service.workerProblem(worker, "Process exited", "failed", "worker", "run");
+  expect(pending()).toEqual([]);
   writeRoleRuntime(f.store, f.s.research_id, "review:test", {
     ...runtimeFixture("reviewer"),
     request_id: "test",
     worker_id: f.w.worker_id,
     cleanup: { status: "unconfirmed" },
   });
+  service.agentCleanupUnconfirmed("reviewer", worker, "Missing receipt");
+  expect(pending()).toMatchObject([
+    { kind: "cleanup_unconfirmed", text: expect.stringContaining(worker) },
+  ]);
   expect([...f.supervisor.service.reservedWorkerIds()]).toEqual([
     f.w.worker_id,
   ]);
@@ -102,12 +117,18 @@ it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are
   expect([...f.supervisor.service.reservedWorkerIds()]).toEqual([
     f.w.worker_id,
   ]);
+  expect(pending().map((m) => m.kind)).toEqual(["cleanup_unconfirmed"]);
   writeRoleRuntime(f.store, f.s.research_id, "review:test", {
     ...runtimeFixture("reviewer"),
     request_id: "test",
     worker_id: f.w.worker_id,
     cleanup: { status: "confirmed" },
   });
+  expect(pending().map((m) => m.kind)).toEqual([
+    "worker_problem",
+    "worker_problem",
+    "cleanup_unconfirmed",
+  ]);
   expect(f.supervisor.service.reservedWorkerIds().size).toBe(0);
 });
 
@@ -310,7 +331,14 @@ it("keeps checking a terminal Worker's missing receipt across live scheduling pa
     },
   });
   const key = [f.s.research_id, f.w.worker_id] as const;
-  patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
+  f.supervisor.service.workerProblem(
+    f.w.worker_id,
+    "Exited",
+    "failed",
+    "worker",
+    "run",
+  );
+  const pending = () => pendingResearcherMessages(f.store, f.s.research_id);
   const runtime = {
     ...runtimeFixture("worker"),
     worker_id: f.w.worker_id,
@@ -322,6 +350,7 @@ it("keeps checking a terminal Worker's missing receipt across live scheduling pa
   await f.internal.schedule();
   expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("unconfirmed");
   await f.internal.schedule();
+  expect(pending()).toEqual([]);
   const report = databaseGuardReport(
     f.store.path,
     "worker",
@@ -335,5 +364,8 @@ it("keeps checking a terminal Worker's missing receipt across live scheduling pa
   });
   await f.internal.schedule();
   expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("confirmed");
+  expect(pending()).toMatchObject([
+    { kind: "worker_problem", worker_id: f.w.worker_id },
+  ]);
   await expect(readFile(report.path)).rejects.toMatchObject({ code: "ENOENT" });
 });

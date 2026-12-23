@@ -3,8 +3,13 @@ import type {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { CompletionInbox } from "../pi/completion-inbox.js";
-import type { InboxMessage } from "../protocol/index.js";
+import {
+  NONTERMINAL_WORKER_STATUSES,
+  type InboxMessage,
+} from "../protocol/index.js";
 import { workerUpdates } from "../roles/worker-output.js";
+import type { Store } from "../store/index.js";
+import { workersAwaitingCleanup } from "../supervisor/role-runtime.js";
 
 export function inboxMessageIds(
   manager: Pick<SessionManager, "getBranch">,
@@ -58,6 +63,25 @@ export function isWorkerNotification(message: InboxMessage): boolean {
       "worker_abandoned",
       "worker_cancelled",
     ].includes(message.kind) && message.mode === "queue"
+  );
+}
+
+/** The outcome and its notice are committed together. Deliver the notice only
+ * when the same cleanup check used by launch_worker releases the slot. */
+export function pendingResearcherMessages(store: Store, researchId: string) {
+  const pending = store.messages(researchId, true);
+  if (!pending.some(isWorkerNotification)) return pending;
+  const held = new Set(workersAwaitingCleanup(store, researchId));
+  if (!held.size) return pending;
+  // Live Workers also have pending guards. Their API and review errors must
+  // reach the Researcher without waiting for those Workers to exit.
+  for (const id of store.workerIds(researchId, NONTERMINAL_WORKER_STATUSES))
+    held.delete(id);
+  return pending.filter(
+    (message) =>
+      !message.worker_id ||
+      !held.has(message.worker_id) ||
+      !isWorkerNotification(message),
   );
 }
 

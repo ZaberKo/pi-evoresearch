@@ -110,8 +110,8 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 | launch       | 保存 Worker、assignment、父代和会话引用，同时增加累计派发数；随后创建 worktree 并启动角色 |
 | review       | 冻结 reviewed_commit，保存显式 decision、Markdown 反馈和 Reviewer 会话             |
 | evaluation   | 排队；取得容量后登记 run、获批 code_commit 及命令；执行并校验，工作区检查通过后提交输出；登记 output_commit、退出状态和测量 |
-| complete     | 校验当前 HEAD 和实验记录；completed 筛选成功 runs 并生成 result.json，与报告一起提交；登记 result 和 final_commit，保存会话后标记完成并通知 |
-| 结果通知交付 | 消息先在 SQLite inbox 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递      |
+| complete     | 校验当前 HEAD 和实验记录；completed 筛选成功 runs 并生成 result.json，与报告一起提交；登记 result 和 final_commit，保存会话后标记完成并将通知写入 inbox |
+| 结果通知交付 | 相关进程清理完成、Worker 名额释放后投递。完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递      |
 | 人工输入派发 | 先在 inbox 排队；会话持久保存输入派发元数据并确认 inbox，再调用 Pi 原生输入或命令处理     |
 
 SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。框架保存失败可能留下已创建文件或提交，不自动回滚或修复；该 Agent 报错退出。SQLite 写入失败则停止 Supervisor，由统一收尾关闭未完成记录。Worker 完成通知的批量交付和去重见[上下文设计](context.md)。
@@ -186,7 +186,9 @@ Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owne
 
 如果 Supervisor 来不及登记 Agent 的 Guard PID，恢复该研究时会检查相关进程是否已退出。满足条件时，框架保存能读取的错误详情，保留 `unconfirmed` 状态，再删除临时凭据。
 
-单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 内部故障时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Reviewer 的 API 等待仍保留原审查，Worker 继续等待结果。Researcher 故障不会连带终止正常 Worker 的工具或实验，但会阻止它们发起新模型请求，直到用户恢复。
+单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，将失败通知写入 inbox，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 和关联 Reviewer 的进程清理完成前，名额仍被占用。Supervisor 收到 `unconfirmed` 时单独通知 Researcher 检查清理错误。晚到的清理凭据通过核验后，释放名额并允许投递原通知。
+
+Reviewer 内部故障时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Reviewer 的 API 等待仍保留原审查，Worker 继续等待结果。Researcher 故障不会连带终止正常 Worker 的工具或实验，但会阻止它们发起新模型请求，直到用户恢复。
 
 可执行收尾的角色在失败或停止时，仍会保存最终原生会话引用，包括模型报错和工具取消后产生的记录。失败、中断或取消的 Worker，以及未完成审查的 Reviewer，允许补齐这些会话记录；已接纳的完成/放弃结果及完成审查的会话边界保持不变。SIGKILL 无法执行这一步，保留最后一次已确认的引用，不把未知内容补进历史。
 

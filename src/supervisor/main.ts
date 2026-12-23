@@ -584,21 +584,10 @@ export class Supervisor {
                 });
                 discardGuardReceipt(receipt);
                 if (cleanup.status === "unconfirmed")
-                  this.store.mutate(
-                    this.researchId,
-                    "agent_cleanup_unconfirmed",
-                    (m) => {
-                      m.research.last_error = researchError(
-                        "supervisor",
-                        "cleanup",
-                        cleanup.error ?? "Agent cleanup could not be confirmed",
-                      );
-                      return {
-                        role,
-                        worker_id: workerId,
-                        error: cleanup.error,
-                      };
-                    },
+                  this.service.agentCleanupUnconfirmed(
+                    role,
+                    workerId,
+                    cleanup.error,
                   );
               }
             }

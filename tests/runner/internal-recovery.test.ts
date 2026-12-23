@@ -1,3 +1,5 @@
+import { writeRoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { runtimeFixture } from "../support/runtime.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -14,11 +16,12 @@ import { runRole } from "../../src/runner/main.js";
 import { researchTask } from "../../src/task/index.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
 
-it.each(["empty", "pending", "limits", "dangling"] as const)(
+it.each(["empty", "pending", "limits", "dangling", "cleanup"] as const)(
   "reopens the original session with notices before one resume input and defers new notices (%s)",
   async (mode) => {
     const limitsChanged = mode === "limits";
-    const hasPending = mode !== "empty";
+    const awaitingCleanup = mode === "cleanup";
+    const hasReadyNotices = mode !== "empty" && !awaitingCleanup;
     let runtime!: ModelRuntime;
     let work: Promise<void> | undefined;
     let handle: sessions.ResearchSession | undefined;
@@ -91,7 +94,17 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
           acknowledged_at: null,
         }),
       );
-    if (hasPending) {
+    const cleanup = (status: "pending" | "confirmed") =>
+      writeRoleRuntime(f.store, f.s.research_id, f.w.worker_id, {
+        ...runtimeFixture("worker"),
+        worker_id: f.w.worker_id,
+        cleanup: { status },
+      });
+    if (awaitingCleanup) {
+      cleanup("pending");
+      notify("Late Worker update", "worker_problem");
+    }
+    if (hasReadyNotices) {
       notify("Earlier Worker A update", "worker_problem");
       notify("Earlier research notice", "pause");
       notify("Earlier Worker B update", "worker_problem");
@@ -127,7 +140,8 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
           ...(options.extensionFactories ?? []),
           (pi) => {
             pi.on("before_agent_start", () => {
-              notify("Late Worker update", "worker_problem");
+              if (!awaitingCleanup)
+                notify("Late Worker update", "worker_problem");
             });
           },
         ],
@@ -143,17 +157,17 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
       limitsChanged ? task : undefined,
     );
     expect(f.store.messages(f.s.research_id)).toHaveLength(
-      limitsChanged ? 4 : hasPending ? 3 : 0,
+      { empty: 0, pending: 3, limits: 4, dangling: 3, cleanup: 1 }[mode],
     );
     await f.internal.launch("researcher");
     try {
       const messages = await resumedRequest.promise;
       const inputs = messages.filter((message) => message.role === "user");
-      expect(inputs).toHaveLength(limitsChanged ? 5 : hasPending ? 4 : 2);
+      expect(inputs).toHaveLength(limitsChanged ? 5 : hasReadyNotices ? 4 : 2);
       expect(JSON.stringify(inputs[0])).toContain(
         "Previous research discussion.",
       );
-      if (hasPending) {
+      if (hasReadyNotices) {
         expect(JSON.stringify(inputs[1])).toContain("Earlier Worker A update");
         expect(JSON.stringify(inputs[1])).toContain("Earlier Worker B update");
         expect(JSON.stringify(inputs[2])).toContain("Earlier research notice");
@@ -170,6 +184,12 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
       expect(firstRequest).not.toContain(
         "Previous startup input must not be appended again",
       );
+      if (awaitingCleanup) {
+        await handle!.session.waitForIdle();
+        expect(fake.state.callCount).toBe(1);
+        expect(f.store.messages(f.s.research_id, true)).toHaveLength(1);
+        cleanup("confirmed");
+      }
       const secondRequest = JSON.stringify(await lateNoticeRequest.promise);
       expect(secondRequest).toContain("Resumed research response.");
       expect(secondRequest.indexOf("Late Worker update")).toBeGreaterThan(
