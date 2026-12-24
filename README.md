@@ -44,7 +44,7 @@ pi install npm:@zaberchann/pi-evoresearch
 pi install npm:pi-web-access  # Optional, for web search
 ```
 
-This project's **Subagents** and **Background Bash** plugins are installed automatically with `pi-evoresearch`. To avoid conflicts, disable any standalone copies or other plugins that provide the same functionality.
+This project's [**Subagents**](packages/subagents/README.md) and [**Background Bash**](packages/background-bash/README.md) plugins are installed automatically with `pi-evoresearch`. To avoid conflicts, disable any standalone copies or other plugins that provide the same functionality.
 
 You can also install either plugin independently in Pi without `pi-evoresearch`.
 

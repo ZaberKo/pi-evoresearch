@@ -44,7 +44,7 @@ pi install npm:@zaberchann/pi-evoresearch
 pi install npm:pi-web-access  # 可选，启用网页搜索
 ```
 
-本项目的 **Subagents** 和 **Background Bash** 插件会随 `pi-evoresearch` 自动安装。为避免冲突，请停用之前单独安装的版本或其他功能相同的插件。
+本项目的 [**Subagents**](packages/subagents/README.md) 和 [**Background Bash**](packages/background-bash/README.md) 插件会随 `pi-evoresearch` 自动安装。为避免冲突，请停用之前单独安装的版本或其他功能相同的插件。
 
 不使用 `pi-evoresearch` 时，也可以在 Pi 中单独安装其中任一插件。
 
