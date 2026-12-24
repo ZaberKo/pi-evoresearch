@@ -18,6 +18,7 @@ import {
   fauxProvider,
   fauxToolCall,
   type ToolCall,
+  type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
 import {
   createResearchSession,
@@ -41,6 +42,7 @@ async function batchSession(
   calls: ToolCall[],
   options: {
     role?: Role;
+    followUp?: FauxResponseFactory;
     rpc?: (method: string) => Promise<unknown>;
     evaluation?: EvaluationExecutor;
     extraTools?: ToolDefinition[];
@@ -108,7 +110,9 @@ async function batchSession(
   });
   fake.setResponses([
     fauxAssistantMessage(calls, { stopReason: "toolUse" }),
-    fauxAssistantMessage("Done"),
+    ...(options.followUp
+      ? Array(5).fill(options.followUp)
+      : [fauxAssistantMessage("Done")]),
   ]);
   const runtime = await ModelRuntime.create({
     modelsPath: null,
@@ -192,6 +196,73 @@ it("does not launch a Worker after a Researcher handoff in the same batch", asyn
     ],
   );
 });
+
+it.each([true, false])(
+  "allows review after stopping the last subagent (same batch: %s)",
+  async (sameBatch) => {
+    const requests: string[] = [];
+    const { results } = await batchSession(
+      [
+        fauxToolCall("subagent_spawn", {
+          description: "Inspect",
+          task: "Check changes",
+        }),
+      ],
+      {
+        async followUp({ messages }, options) {
+          const last = messages.at(-1);
+          // If the child reaches the model, keep it busy until the Worker stops it.
+          if (
+            last?.role === "user" &&
+            JSON.stringify(last.content).includes("<subagent_context>")
+          ) {
+            const signal = options?.signal;
+            if (signal && !signal.aborted)
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+          }
+          if (last?.role === "toolResult") {
+            if (last.toolName === "subagent_spawn") {
+              const { id } = last.details as { id: string };
+              const stop = fauxToolCall("subagent_stop", { id });
+              return fauxAssistantMessage(
+                sameBatch ? [stop, fauxToolCall("request_review", {})] : stop,
+                {
+                  stopReason: "toolUse",
+                },
+              );
+            }
+            if (last.toolName === "subagent_stop")
+              return fauxAssistantMessage(fauxToolCall("request_review", {}), {
+                stopReason: "toolUse",
+              });
+          }
+          return fauxAssistantMessage("Done");
+        },
+        rpc: async (method) => {
+          requests.push(method);
+          return {
+            result: {
+              reviewer_id: "reviewer",
+              reviewed_commit: "a".repeat(40),
+              decision: "approved",
+              feedback: "Approved",
+            },
+          };
+        },
+      },
+    );
+    expect(results.map((m) => [m.toolName, m.isError])).toEqual([
+      ["subagent_spawn", false],
+      ["subagent_stop", false],
+      ["request_review", false],
+    ]);
+    expect(requests).toEqual(["request_review"]);
+  },
+);
 
 function heldEvaluation(onStart: () => void): EvaluationExecutor {
   return async (_input, execution) => {

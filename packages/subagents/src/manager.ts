@@ -15,12 +15,13 @@ import type {
   Sender,
   Spawn,
   Status,
+  StopSource,
 } from "./runtime-types.js";
 
 interface Run {
   log: SessionManager;
   session?: AgentSession;
-  cancel?: "stopped" | "interrupted";
+  cancel?: StopSource | "interrupted";
   done?: Promise<void>;
   finishing?: boolean;
 }
@@ -86,7 +87,10 @@ export class Manager implements AgentManager {
       this.lastCreated = Math.max(this.lastCreated, agent.creation_order);
       this.agents.set(agent.id, agent);
     }
-    this.mailbox = new Mailbox(saved.pending);
+    // A stopped recipient can never resume to acknowledge old deliveries.
+    this.mailbox = new Mailbox(
+      saved.pending.filter((d) => !this.isStopped(d.to)),
+    );
     this.attach(sender);
   }
 
@@ -126,6 +130,12 @@ export class Manager implements AgentManager {
     const agent = this.agents.get(id);
     if (!agent) throw new Error("Unknown subagent ID: " + id);
     return agent;
+  }
+
+  private isStopped(id: string) {
+    return (
+      this.agents.get(id)?.status === "stopped" || !!this.runs.get(id)?.cancel
+    );
   }
 
   private sender(id: string) {
@@ -352,7 +362,7 @@ export class Manager implements AgentManager {
       this.detach(id);
     }
     if (run.cancel) {
-      status = run.cancel;
+      status = run.cancel === "interrupted" ? "interrupted" : "stopped";
       result =
         status === "stopped"
           ? "Stopped by request."
@@ -374,9 +384,9 @@ export class Manager implements AgentManager {
     records.state(run.log, info);
     if (!info.session_file) this.memory.set(id, run.log);
     if (
-      status !== "interrupted" &&
+      (!run.cancel || run.cancel === "user") &&
       !this.closing &&
-      !this.runs.get(info.parent_id)?.cancel
+      !this.isStopped(info.parent_id)
     )
       this.queue({
         id: randomUUID(),
@@ -477,7 +487,7 @@ export class Manager implements AgentManager {
     signal?.throwIfAborted();
     const sender = this.sender(from);
     if (!message.trim()) throw new Error("Provide a non-empty message.");
-    if (this.agents.get(to)?.status === "stopped" || this.runs.get(to)?.cancel)
+    if (this.isStopped(to))
       throw new Error("Cannot message a stopped subagent.");
     const prior = new Set(this.mailbox.pending.map((d) => d.id));
     if (!upward && !this.runs.has(to)) {
@@ -511,9 +521,11 @@ export class Manager implements AgentManager {
     );
   }
 
-  async stop(parent: string, id: string) {
+  async stop(parent: string, id: string, source: StopSource) {
     const target = this.requireAgent(id);
-    if (parent !== this.rootId && target.parent_id !== parent)
+    if (
+      source === "user" ? parent !== this.rootId : target.parent_id !== parent
+    )
       throw notDirect(id);
     const ids = new Set([id]);
     for (const a of this.agents.values())
@@ -528,21 +540,25 @@ export class Manager implements AgentManager {
     }
     for (const d of [...this.mailbox.pending])
       if (ids.has(d.to)) this.acknowledge(d);
-    await this.cancel(ids, "stopped");
+    await this.cancel(ids, source);
   }
 
-  private async cancel(ids: Set<string>, status: "stopped" | "interrupted") {
+  private async cancel(ids: Set<string>, source: StopSource | "interrupted") {
     const runs = [...this.runs]
       .filter(([id]) => ids.has(id))
       .map(([, run]) => run);
-    for (const run of runs) run.cancel = status;
+    // A tool call returns its own receipt, even if a UI stop overlaps it.
+    // Mark the entire subtree before aborting any one session.
+    const active = runs.filter((run) => !run.cancel);
+    for (const run of runs) {
+      if (!run.cancel || (run.cancel === "user" && source === "tool"))
+        run.cancel = source;
+    }
     this.changed();
-    await Promise.all(
-      runs.map(async (run) => {
-        await run.session?.abort();
-        await run.done;
-      }),
-    );
+    await Promise.all([
+      ...active.map((run) => run.session?.abort()),
+      ...runs.map((run) => run.done),
+    ]);
   }
 
   async close() {

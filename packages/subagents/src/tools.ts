@@ -203,12 +203,11 @@ export function registerTools(
     name: "subagent_stop",
     label: "Stop subagent",
     description:
-      "Permanently stop a direct subagent and its descendants. Their conversation history remains available.",
+      "Stop a direct subagent and its descendants. Returns once all have stopped. Their history remains readable, but they cannot resume.",
     parameters: Type.Object({ id }, strict),
     async execute(_call, { id }) {
       const { manager, self } = current();
-      manager.status(self, id); // Enforce direct ownership even when the caller is the root.
-      await manager.stop(self, id);
+      await manager.stop(self, id, "tool");
       return text(`Stopped ${id} and its descendants.`);
     },
   });

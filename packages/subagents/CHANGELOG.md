@@ -2,6 +2,7 @@
 
 ## [0.1.3]
 
+- `subagent_stop` no longer sends a duplicate completion that could block a subsequent review. Manual stops still notify the parent.
 - Return only `id` and `status` on spawn and when a wait yields no message. List subagents as JSON. Single-agent queries preserve Markdown inside `<result>` tags.
 - Subagent limits now use `subagents.json`. If you configured them in `settings.json`, move the contents of `@zaberchann/pi-subagents` into `subagents.json` in the same directory. Rename `maxConcurrent` to `maxSubagents`. The defaults remain 8 running subagents and 2 levels of delegation.
 - Agents at `maxDepth` no longer receive the `subagent_spawn` tool. Set `maxDepth` to 0 to disable delegation from the root session.

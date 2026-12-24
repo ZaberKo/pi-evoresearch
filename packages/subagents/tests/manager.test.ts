@@ -312,44 +312,79 @@ it("limits the entire tree, rejects sibling messages and stops a subtree without
     "direct",
   );
   manager.detach();
-  await manager.stop(manager.rootId, a.id);
+  await manager.stop(manager.rootId, a.id, "tool");
   await vi.waitFor(() =>
     expect(manager.all().map((a) => a.status)).toEqual(["stopped", "idle"]),
   );
   expect(manager.status(manager.rootId, b.id)[0]?.id).toBe(b.id);
 });
 
-it("does not start a model request when stopped during asynchronous input preparation", async () => {
-  const { manager, root, spawn, fake } = await fixture();
-  const create = root.options.createChild!;
-  let enter!: () => void, release!: () => void;
-  const entered = new Promise<void>((done) => {
-    enter = done;
-  });
-  const barrier = new Promise<void>((done) => {
-    release = done;
-  });
-  root.options.createChild = (input) =>
-    create({
-      ...input,
-      extensionFactory: async (pi) => {
-        pi.on("input", async () => {
-          enter();
-          await barrier;
-        });
-        await input.extensionFactory(pi);
-      },
+it.each([
+  ["tool", "user"],
+  ["user", "tool"],
+  ["user", "user"],
+  ["tool", "tool"],
+] as const)(
+  "stops once during input preparation (%s then %s)",
+  async (first, second) => {
+    const { manager, root, spawn, fake } = await fixture();
+    const create = root.options.createChild!;
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((done) => {
+      enter = done;
     });
-  fake.setResponses([reply("must never run")]);
-  const child = spawn();
-  manager.detach();
-  await entered;
-  const stopping = manager.stop(manager.rootId, child.id);
-  release();
-  await stopping;
-  expect(manager.all()[0]?.status).toBe("stopped");
-  expect(fake.state.callCount).toBe(0);
-});
+    const barrier = new Promise<void>((done) => {
+      release = done;
+    });
+    let releaseNested!: () => void;
+    const nestedBarrier = new Promise<void>((done) => {
+      releaseNested = done;
+    });
+    root.options.createChild = async (input) => {
+      if (input.creationOrder === 2) await nestedBarrier;
+      return create({
+        ...input,
+        extensionFactory: async (pi) => {
+          pi.on("input", async () => {
+            enter();
+            await barrier;
+          });
+          await input.extensionFactory(pi);
+        },
+      });
+    };
+    fake.setResponses([reply("must never run")]);
+    const child = spawn();
+    await entered;
+    const nested = manager.spawn(child.id, {
+      task: "Inspect",
+      description: "Nested",
+    });
+    manager.detach();
+    const stopping = manager.stop(manager.rootId, child.id, first);
+    const overlapping = manager.stop(manager.rootId, child.id, second);
+    const active = manager.count();
+    release();
+    // The nested session finishes after its parent has left the running set.
+    try {
+      await vi.waitFor(() =>
+        expect(manager.liveLeaf(child.id)).toBeUndefined(),
+      );
+    } finally {
+      releaseNested();
+    }
+    await Promise.all([stopping, overlapping]);
+    expect(active).toBe(2);
+    expect(manager.all().map((a) => a.status)).toEqual(["stopped", "stopped"]);
+    expect(fake.state.callCount).toBe(0);
+    const expected = first === "user" && second === "user" ? 1 : 0;
+    expect(manager.count()).toBe(expected);
+    expect(new Manager(root).count()).toBe(expected);
+    expect(JSON.stringify(manager.entries(nested.id))).not.toContain(
+      "subagent.pending",
+    );
+  },
+);
 
 it("keeps task titles on one line in completion messages", async () => {
   const { manager, fake, log } = await fixture();

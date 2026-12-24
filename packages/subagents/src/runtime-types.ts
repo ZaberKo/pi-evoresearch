@@ -9,6 +9,7 @@ import type {
 import type { AgentDefinition, Settings } from "./definitions.js";
 import type { Manager } from "./manager.js";
 
+export type StopSource = "tool" | "user";
 export type Status = "running" | "idle" | "failed" | "stopped" | "interrupted";
 export interface Spawn {
   agent_type?: string;
@@ -102,7 +103,7 @@ export interface AgentManager {
     wait?: number,
     signal?: AbortSignal,
   ): Promise<Delivery | undefined>;
-  stop(parentId: string, id: string): Promise<void>;
+  stop(parentId: string, id: string, source: StopSource): Promise<void>;
   all(): Info[];
   flush(): void;
 }

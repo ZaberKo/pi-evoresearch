@@ -244,7 +244,7 @@ export async function showAgents(
         }
         busy = true;
         void Promise.all(
-          chosen.ids.map((id) => manager.stop(manager.rootId, id)),
+          chosen.ids.map((id) => manager.stop(manager.rootId, id, "user")),
         )
           .catch((e) => {
             error = label(String(e));

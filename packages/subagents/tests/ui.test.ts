@@ -192,7 +192,7 @@ it("requires explicit stop scope and preserves unrelated inactive sessions", asy
     key("s");
     key("\x1b[B");
     key("\r");
-    expect(stop).toHaveBeenCalledWith(manager.rootId, "a7xm2q");
+    expect(stop).toHaveBeenCalledWith(manager.rootId, "a7xm2q", "user");
     await vi.waitFor(() => expect(view()).not.toContain("Stopping"));
     expect(
       manager
