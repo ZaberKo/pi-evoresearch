@@ -29,12 +29,19 @@ async function checkReleaseFiles(path: string, name: string) {
     pkg.keywords.includes("pi-package"),
     name + " is missing pi-package",
   );
-  assert.ok(
-    (await readEntry("CHANGELOG.md"))
-      .split("\n")
-      .includes("## [" + pkg.version + "]"),
-    "Missing changelog entry for " + name + "@" + pkg.version,
+  // All packages share a version, even when only one has user-facing changes.
+  const changelog = await readEntry("CHANGELOG.md");
+  assert.match(
+    changelog,
+    /^## \[\d+\.\d+\.\d+\]$/m,
+    "Missing version history for " + name,
   );
+  if (process.env.RELEASE_TAG)
+    assert.doesNotMatch(
+      changelog,
+      /^## \[Unreleased\]$/m,
+      "Unreleased changes in " + name,
+    );
   return pkg;
 }
 

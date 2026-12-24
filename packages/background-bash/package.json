@@ -1,6 +1,6 @@
 {
   "name": "@zaberchann/pi-background-bash",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Session-scoped background Bash jobs with logs, completion notifications and cancellation for Pi",
   "type": "module",
   "license": "MIT",

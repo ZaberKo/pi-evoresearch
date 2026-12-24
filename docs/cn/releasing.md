@@ -47,7 +47,7 @@ pnpm publish zaberchann-pi-evoresearch-0.1.0.tgz --access public
 
 在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 创建**仓库变量** `NPM_PUBLISH`，值设为 `true`。无需保存 npm token。该开关只影响发布任务，移除后仍可打包和下载。
 
-每次发版时，同步修改三个 `package.json` 的版本，分别在三个 `CHANGELOG.md` 顶部添加 `## [版本号]` 及变更说明。合入后从对应提交发布正式 GitHub Release。草稿、预发布和单独推送 tag 都不会发布到 npm。
+每次发版时，同步修改三个 `package.json` 的版本，只为有用户可见变化的包更新 `CHANGELOG.md`。将 `## [Unreleased]` 替换为 `## [版本号]`，或直接在文件顶部添加版本标题和说明。仅同步版本号的包无需新增条目。合入后从对应提交发布正式 GitHub Release。草稿、预发布和单独推送 tag 都不会发布到 npm。
 
 只有发布任务拥有 OIDC 权限。它下载本次 CI 验证过的安装包，先发两个插件，再发主包。每个包上传后最多等待 10 分钟，确认该版本在 npm 上可用。
 

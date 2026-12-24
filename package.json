@@ -1,6 +1,6 @@
 {
   "name": "@zaberchann/pi-evoresearch",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Evolutionary AutoResearch for Pi with asynchronous, population-based search and parallel experiments in Git worktrees",
   "type": "module",
   "license": "MIT",

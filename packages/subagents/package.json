@@ -1,6 +1,6 @@
 {
   "name": "@zaberchann/pi-subagents",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Asynchronous subagents with native Pi sessions, messaging and task history",
   "type": "module",
   "license": "MIT",

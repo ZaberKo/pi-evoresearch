@@ -1,5 +1,11 @@
 # EvoResearch
 
+## [0.1.3]
+
+- Subagent limits now use `subagents.json`. If you configured them in `settings.json`, move the contents of `@zaberchann/pi-subagents` into `subagents.json` in the same directory. Rename `maxConcurrent` to `maxSubagents`. The defaults remain 8 running subagents and 2 levels of delegation.
+- Agents at `maxDepth` no longer receive the `subagent_spawn` tool. Set `maxDepth` to 0 to disable delegation from the root session.
+- Update `/evoresearch help` to describe the task, baseline and Git checks. Clarify installation and optional web search in the README.
+
 ## [0.1.2]
 
 - Make npm release retries skip identical packages and allow up to 10 minutes for each upload to become available. No runtime changes.
