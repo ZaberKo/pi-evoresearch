@@ -56,6 +56,11 @@ it.each([false, true])(
       expect(response).toMatchObject({
         status: started ? "cancelling" : "cancelled",
       });
+      if (started)
+        expect(response).toMatchObject({
+          message: expect.stringContaining("Cancellation requested"),
+        });
+      else expect(response).not.toHaveProperty("message", expect.any(String));
       expect(researcher.signal!.aborted).toBe(false);
       for (const role of roles.filter((role) => role.workerId))
         expect(role.signal!.aborted).toBe(true);

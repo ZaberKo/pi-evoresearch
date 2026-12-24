@@ -842,9 +842,7 @@ it("renders a launch once with the actual model and level in nested conversation
     toolCallId: call.id,
     isError: false,
     timestamp: 1,
-    content: [
-      { type: "text", text: "abc123 · reviewer · running · Review tests" },
-    ],
+    content: [{ type: "text", text: '{"id":"abc123","status":"running"}' }],
     details: {
       id: "abc123",
       agent_type: "reviewer",

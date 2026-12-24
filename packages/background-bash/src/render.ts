@@ -1,16 +1,18 @@
 import { diagnosticField } from "./error-text.js";
-import { finished, type JobRecord } from "./jobs.js";
+import type { JobRecord } from "./jobs.js";
 
 // Indent multiline values so a command/description remains one labelled field.
 export const field = (label: string, value: string) =>
   `${label}: ${value.split("\n").join("\n  ")}`;
 
-function summary(job: JobRecord): string[] {
+function summary(job: JobRecord, receipt = false): string[] {
   return [
     `Task: ${job.job_id}`,
     `Status: ${job.status}`,
-    ...(job.description ? [field("Description", job.description)] : []),
-    field("Working directory", job.cwd),
+    ...(!receipt && job.description
+      ? [field("Description", job.description)]
+      : []),
+    ...(receipt ? [] : [field("Working directory", job.cwd)]),
     field("Log", job.log ?? (job.status === "queued" ? "pending" : "none")),
   ];
 }
@@ -19,17 +21,16 @@ export function renderJobList(
   jobs: JobRecord[],
   omittedFinished: number,
 ): string {
-  if (!jobs.length) return "No matching background tasks.";
-  const active = jobs.filter((job) => !finished(job.status)).length;
-  return [
-    `Background tasks: ${active} active, ${jobs.length - active} finished shown.`,
-    ...jobs.map((job) => summary(job).join("\n")),
-    ...(omittedFinished
-      ? [
-          `${omittedFinished} older finished tasks omitted. Use bash_job get with a known job_id.`,
-        ]
-      : []),
-  ].join("\n\n");
+  const rows = jobs.map(({ job_id, status, description, cwd, log }) => ({
+    job_id,
+    status,
+    description,
+    cwd,
+    log: log ?? null,
+  }));
+  return JSON.stringify(
+    omittedFinished ? [...rows, { omitted_finished: omittedFinished }] : rows,
+  );
 }
 
 export function guidance(job: JobRecord): string[] {
@@ -58,11 +59,11 @@ export function guidance(job: JobRecord): string[] {
 export function renderJob(
   job: JobRecord,
   detailed = false,
-  extra: { fields?: string[]; guidance?: string[] } = {},
+  extra: { receipt?: boolean; fields?: string[]; guidance?: string[] } = {},
 ): string {
   const error = job.error;
   return [
-    ...summary(job),
+    ...summary(job, extra.receipt),
     ...(detailed
       ? [
           field("Command", job.command),

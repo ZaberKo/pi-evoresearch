@@ -1199,7 +1199,7 @@ export class Supervisor {
               ? "Cancellation requested. Capacity is released after shutdown is confirmed; a notification will follow."
               : current.final_commit && current.status === "running"
                 ? "The Worker already recorded its report and is finishing; cancellation was not applied."
-                : "Current Worker status: " + current.status,
+                : undefined,
         };
       }
       case "launch":

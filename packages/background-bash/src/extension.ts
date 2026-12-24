@@ -255,7 +255,10 @@ export function createBackgroundExtension(options: BackgroundOptions = {}) {
       content: [
         {
           type: "text" as const,
-          text: [notice, render(job, action === "get")]
+          text: [
+            notice,
+            render(job, action === "get", { receipt: action !== "get" }),
+          ]
             .filter(Boolean)
             .join("\n\n"),
         },
@@ -417,7 +420,7 @@ Pi sends no periodic updates. If background_bash, bash_job get or bash_job stop 
       exposure: "model-only",
       label: "Bash task",
       description: `Manage background_bash tasks in this session.
-- list shows active tasks. Set include_finished to include the latest 20 finished tasks.
+- list returns active tasks as a JSON array. Set include_finished to include the latest 20 finished tasks. If older tasks are omitted, the last item gives their count in omitted_finished.
 - get shows the command, timestamps, status and outcome. A failed task is a valid query result. Cancelling get or letting its wait expire does not stop the task.
 - stop cancels a queued task or requests termination of the process tree. If the status is stopping, wait for the final status before deciding whether to retry.
 Read the log for stdout and stderr. If get or stop returns the final status, Pi skips the separate completion notice.`,

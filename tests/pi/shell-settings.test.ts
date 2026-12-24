@@ -162,7 +162,7 @@ it("background commands execute the prefix and session environment without archi
     'printf \'%s|%s|%s|%s\' "$EVO_SHELL_TEST" "$PI_SESSION_ID" "$PI_MODEL" "${EVORESEARCH_RUNNER_TOKEN-unset}"';
   const result = await tool.execute(
     "background",
-    { command, wait: null },
+    { command, description: "Inspect shell settings", wait: null },
     undefined,
     undefined,
     ctx,
@@ -173,7 +173,7 @@ it("background commands execute the prefix and session environment without archi
   expect(result.content).toEqual([
     {
       type: "text",
-      text: `Task: ${job.job_id}\nStatus: succeeded\nWorking directory: ${ctx.cwd}\nLog: ${job.log}\nExit code: 0`,
+      text: `Task: ${job.job_id}\nStatus: succeeded\nLog: ${job.log}\nExit code: 0`,
     },
   ]);
   expect(await readFile(job.log!, "utf8")).toBe(

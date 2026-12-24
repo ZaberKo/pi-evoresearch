@@ -63,10 +63,10 @@ pnpm --filter @zaberchann/pi-subagents dev:fixtures --light
 
 | 工具 | 用法 |
 | --- | --- |
-| `subagent_spawn` | 用 `description` 和 `task` 创建一个任务，立即返回六位 ID。可选 `agent_type`、`model` 和 `effort`。 |
-| `subagent_status` | 列出直接子任务。传 `id` 查看单个子任务的状态和最近结果。 |
+| `subagent_spawn` | 用 `description` 和 `task` 创建一个任务，立即返回包含六位 `id` 和 `status` 的 JSON 对象。可选 `agent_type`、`model` 和 `effort`。 |
+| `subagent_status` | 以 JSON 数组列出直接子任务。传 `id` 时返回带字段名的文本。已有结果时，原文放在 `<result>` 标签内。 |
 | `send_message` | 用 `id` 和 `message` 向直接父级或子级发消息。`wait` 默认 0 秒，收到对方的新消息或结果时可提前返回。超时不撤回消息。 |
-| `subagent_wait` | 返回第一条匹配的消息或完成通知，超时或没有运行中的目标任务时返回状态。可用 `ids` 指定范围，`wait` 默认 60 秒。 |
+| `subagent_wait` | 返回第一条匹配的消息或完成通知，超时或没有运行中的目标任务时，以 JSON 数组返回各任务的 `id` 和 `status`。可用 `ids` 指定范围，`wait` 默认 60 秒。 |
 | `subagent_stop` | 按 `id` 停止子任务及其后代，保留历史。 |
 
 两处 `wait` 都接受有限的非负秒数，不能传 `null`。等待到期后任务继续运行。

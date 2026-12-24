@@ -69,19 +69,13 @@ bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
 - `get` 返回命令、时间、状态、执行结果和日志路径，不读取日志正文。省略 `wait` 或传 `0` 会立即查询。传正数时，任务提前结束或等待到期都会返回当前状态。等待到期或取消这次 `get` 都不会停止后台任务。`wait` 必须是非负有限数，传 `null` 会报错。
 - `stop` 取消排队或停止进程树。确认停止后返回 `stopped`。30 秒仍未收尾时返回 `stopping`，需要等待最终状态。任务已经结束时保留原结果。
 
-三个 action 都使用带字段名的文字，不向模型输出 JSON。`list` 每个任务一个短块，例如：
+`list` 返回 JSON 数组，无匹配任务时返回 `[]`。尚无日志路径时，`log` 为 `null`。若有更早的已结束任务被省略，数组末尾会附加一项，例如 `{"omitted_finished":3}`。已知任务 ID 时仍可用 `get` 查询。
 
-```text
-Background tasks: 1 active, 0 finished shown.
-
-Task: job_abcdefghijkl
-Status: running
-Description: 分析数据分布
-Working directory: /project
-Log: /absolute/path/output.log
+```json
+[{"job_id":"job_abcdefghijkl","status":"running","description":"分析数据分布","cwd":"/project","log":"/absolute/path/output.log"}]
 ```
 
-未提供 `description` 时省略该字段。启动返回、完成通知和 `get` 都会按实际情况显示退出码、错误与停止原因。只有 `get` 额外显示完整命令、创建时间、结束时间（如有）和调用方指定的 `Requested timeout`。超时错误中的秒数表示实际生效的执行时限。
+`get` 和 `stop` 返回带字段名的文本。启动和停止任务时，回执省略任务描述和工作目录。列表、详情和完成通知保留工作目录和已填写的任务描述。启动返回、完成通知和 `get` 都会按实际情况显示退出码、错误与停止原因。只有 `get` 额外显示完整命令、创建时间、结束时间（如有）和调用方指定的 `Requested timeout`。超时错误中的秒数表示实际生效的执行时限。
 
 有错误时，`Error` 放在返回内容的最后。框架生成的诊断和修复建议直接显示。来自 Git、文件系统或进程启动的原始异常用 `<raw_error>` 标明范围，保留原文与换行。命令本身的 stdout 和 stderr 仍只写入日志。
 

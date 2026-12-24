@@ -167,6 +167,63 @@ async function fixture(persist = true, standalone = false) {
   };
 }
 
+it("returns compact receipts and keeps task descriptions available on lookup", async () => {
+  const { parent, root, manager, fake } = await fixture();
+  const ctx = { ...root.ctx, tools: [], executeTool: vi.fn() };
+  const invoke = (name: string, args: Record<string, unknown>) =>
+    parent
+      .getToolDefinition(name)!
+      .execute("test", args, undefined, undefined, ctx);
+  expect((await invoke("subagent_status", {})).content).toEqual([
+    { type: "text", text: "[]" },
+  ]);
+  const result = 'Found **two** writes.\nCheck "cache.ts".';
+  fake.setResponses([reply(result)]);
+  const description = "Inspect cache";
+  const receipt = await invoke("subagent_spawn", {
+    description,
+    task: "inspect",
+  });
+  const { id } = manager.all()[0]!;
+  const status = { id, status: "running" };
+  expect(receipt.content).toEqual([
+    { type: "text", text: JSON.stringify(status) },
+  ]);
+  expect(receipt.details).toMatchObject({
+    id,
+    description,
+    agent_type: "general",
+  });
+  expect((await invoke("subagent_wait", { wait: 0 })).content).toEqual([
+    { type: "text", text: JSON.stringify([status]) },
+  ]);
+  expect((await invoke("subagent_status", { id })).content).toEqual([
+    {
+      type: "text",
+      text: `ID: ${id}\nAgent type: general\nStatus: running\nDescription: Inspect cache`,
+    },
+  ]);
+  manager.detach();
+  await vi.waitFor(() => expect(manager.all()[0]?.result).toBe(result));
+  const summary = { id, status: "idle", agent_type: "general", description };
+  expect((await invoke("subagent_status", {})).content).toEqual([
+    { type: "text", text: JSON.stringify([summary]) },
+  ]);
+  expect((await invoke("subagent_status", { id })).content).toEqual([
+    {
+      type: "text",
+      text: `ID: ${id}
+Agent type: general
+Status: idle
+Description: Inspect cache
+Result:
+<result>
+${result}
+</result>`,
+    },
+  ]);
+});
+
 it("uses independent child sessions and redelivers a pending result only to the original root on recovery", async () => {
   const { manager, root, log, parent, fake, spawn, sessions } = await fixture();
   fake.setResponses([reply("done"), reply("root acknowledged")]);

@@ -75,7 +75,7 @@ function conversation(session: SessionManager) {
         description,
         task: previewAssignment(description),
       },
-      `${id} · ${agent_type} · running · ${description}`,
+      JSON.stringify({ id, status: "running" }),
       { id, agent_type, model: agent.model, effort: agent.effort },
     );
   }
@@ -84,7 +84,9 @@ function conversation(session: SessionManager) {
   tool(
     "background_bash",
     { command: job.command, description: job.description, wait: 0 },
-    renderJob({ ...job, status: "running", exit_code: undefined }),
+    renderJob({ ...job, status: "running", exit_code: undefined }, false, {
+      receipt: true,
+    }),
   );
   tool(
     "send_message",

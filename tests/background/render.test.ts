@@ -15,23 +15,30 @@ const job: JobRecord = {
   background: true,
   formal: false,
 };
-it("uses labelled text blocks with log locations and explicitly reports omitted history", () => {
-  const text = renderJobList(
-    [
-      job,
-      { ...job, job_id: "job_xyz", status: "running", description: undefined },
-    ],
-    3,
-  );
-  expect(text).toContain("1 active, 1 finished shown");
-  expect(text).toContain("Task: job_abc\nStatus: failed");
-  expect(text).toContain(
-    "Description: Run tests | inspect results\n  second line",
-  );
-  expect(text).toContain("Log: /logs/output.log");
-  expect(text).toContain("3 older finished tasks omitted");
-  expect(text).not.toContain("secret-command");
-  expect(text).not.toContain("private-session");
+it("lists only public task fields and marks truncated history", () => {
+  const queued = {
+    ...job,
+    job_id: "job_xyz",
+    status: "queued" as const,
+    description: undefined,
+    log: undefined,
+  };
+  const rows = [
+    { job_id: "job_xyz", status: "queued", cwd: "/project", log: null },
+    {
+      job_id: "job_abc",
+      status: "failed",
+      description: job.description,
+      cwd: "/project",
+      log: "/logs/output.log",
+    },
+  ];
+  expect(JSON.parse(renderJobList([queued, job], 0))).toEqual(rows);
+  expect(JSON.parse(renderJobList([queued, job], 3))).toEqual([
+    ...rows,
+    { omitted_finished: 3 },
+  ]);
+  expect(renderJobList([], 0)).toBe("[]");
 });
 it("only detailed queries show full command and timestamps; optional experiment fields remain explicit", () => {
   const formal = {
@@ -50,6 +57,10 @@ it("only detailed queries show full command and timestamps; optional experiment 
   expect(renderJob(formal, true)).toContain("Experiment: run-3");
   expect(renderJob(formal, true)).toContain("Code commit: code-sha");
   expect(renderJob(formal, true)).toContain("Output commit: output-sha");
+  const receipt = renderJob(formal, false, { receipt: true });
+  expect(receipt).not.toMatch(/Description:|Working directory:/);
+  expect(receipt).toContain("Experiment: run-3");
+  expect(receipt).toContain("Output commit: output-sha");
   expect(renderJob(formal)).not.toContain("secret-command");
   expect(renderJob(formal)).not.toContain("private-eval");
   expect(renderJob(job)).not.toContain("Experiment:");
@@ -76,7 +87,6 @@ Wait for the completion notice or use bash_job to check or stop this task.`);
   expect(renderJob({ ...active, status: "finishing" })).toContain(
     "Saving the final task status",
   );
-  expect(renderJobList([], 0)).toBe("No matching background tasks.");
 });
 
 it("does not promise a queued start or a log after a stop request", () => {

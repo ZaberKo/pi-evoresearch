@@ -1,5 +1,10 @@
 # Background Bash for Pi
 
+## [0.1.3]
+
+- Return a JSON array from `bash_job` list, with an `omitted_finished` count when history is truncated.
+- Omit the description and working directory from start and stop receipts. Both remain available in task queries and completion notices.
+
 ## [0.1.2]
 
 - Keep the package version in sync with EvoResearch 0.1.2. No runtime changes.

@@ -43,8 +43,16 @@ function received(delivery: Delivery) {
   });
 }
 
+function status({ id, status }: Info) {
+  return { id, status };
+}
+
 function summary(info: Info) {
-  return `${info.id} · ${info.agent_type} · ${info.status} · ${info.description}`;
+  return {
+    ...status(info),
+    agent_type: info.agent_type,
+    description: info.description,
+  };
 }
 
 type Current = () => { manager: AgentManager; self: string };
@@ -98,7 +106,7 @@ export function registerSpawn(
     async execute(_call, params) {
       const { manager, self } = current();
       const info = manager.spawn(self, params);
-      return text(summary(info), { ...info });
+      return text(JSON.stringify(status(info)), { ...info });
     },
     ...spawnRenderer,
   });
@@ -119,12 +127,17 @@ export function registerTools(
     async execute(_call, { id }) {
       const { manager, self } = current();
       const agents = manager.status(self, id);
-      if (!agents.length) return text("No subagents.");
-      return text(
-        agents
-          .map((a) => summary(a) + (id && a.result ? "\n" + a.result : ""))
-          .join("\n"),
-      );
+      if (!id) return text(JSON.stringify(agents.map(summary)));
+      const agent = agents[0]!; // The manager rejects unknown IDs.
+      const lines = [
+        `ID: ${agent.id}`,
+        `Agent type: ${agent.agent_type}`,
+        `Status: ${agent.status}`,
+        `Description: ${agent.description}`,
+      ];
+      if (agent.result)
+        lines.push("Result:", "<result>", agent.result, "</result>");
+      return text(lines.join("\n"));
     },
   });
   pi.registerTool({
@@ -183,9 +196,7 @@ export function registerTools(
       const agents = manager
         .status(self)
         .filter((a) => !ids || ids.includes(a.id));
-      return text(
-        agents.length ? agents.map(summary).join("\n") : "No subagents.",
-      );
+      return text(JSON.stringify(agents.map(status)));
     },
   });
   pi.registerTool({

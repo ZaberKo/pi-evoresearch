@@ -27,11 +27,13 @@ Ask Pi to run a command with `background_bash`. For example, “Run the test sui
 | Tool | Behavior |
 | --- | --- |
 | `background_bash` | Starts a non-interactive command. Accepts `command`, optional `cwd`, `description`, `wait` and `timeout`. |
-| `bash_job` with `action: "list"` | Lists active tasks. Use `include_finished: true` for the latest 20 finished tasks as well. |
+| `bash_job` with `action: "list"` | Returns active tasks as a JSON array. Use `include_finished: true` for the latest 20 finished tasks as well. If older tasks are omitted, the last item gives their count in `omitted_finished`. |
 | `bash_job` with `action: "get"` | Looks up a `job_id` immediately, or waits up to `wait` seconds. |
 | `bash_job` with `action: "stop"` | Requests cancellation of the command and its process tree by `job_id`. |
 
 `background_bash` waits up to 3 seconds by default. Set `wait` to 0 for an immediate return after registration or `null` to wait until the command finishes. The command continues if this wait expires. The separate `timeout` option limits execution time in seconds. Cancelling the initial call requests a stop. Cancelling a later `get` only ends that wait. The `get` action accepts finite non-negative waits and defaults to 0.
+
+Start and stop receipts omit the description and working directory. Both remain available in task queries and completion notices.
 
 If a start, get or stop call already delivered the final status, Pi skips the notification. Listing tasks leaves notifications pending.
 

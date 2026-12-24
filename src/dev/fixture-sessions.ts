@@ -418,28 +418,32 @@ export function finishWorkerRun(
 ) {
   if (evaluation.status !== "failed" && evaluation.status !== "succeeded")
     throw new Error(`Unfinished demo run ${evaluation.evaluation_id}`);
-  const text = renderJob({
-    job_id: "job_" + id(),
-    session_id: manager.getSessionId(),
-    command: evaluation.command,
-    description: `Evaluate ${worker.description}`,
-    cwd: worker.worktree_path,
-    status: evaluation.status,
-    created_at: new Date(evaluation.created_at).toISOString(),
-    formal: true,
-    background: false,
-    log: evaluation.log_path,
-    exit_code: evaluation.exit_code,
-    error: evaluation.error ?? undefined,
-    evaluation: {
-      evaluation_id: evaluation.evaluation_id,
-      run_number: evaluation.run_number,
-      directory: evaluation.output_directory,
-      code_commit: evaluation.code_commit,
-      output_commit: evaluation.output_commit,
-      archive_error: evaluation.archive_error,
+  const text = renderJob(
+    {
+      job_id: "job_" + id(),
+      session_id: manager.getSessionId(),
+      command: evaluation.command,
+      description: `Evaluate ${worker.description}`,
+      cwd: worker.worktree_path,
+      status: evaluation.status,
+      created_at: new Date(evaluation.created_at).toISOString(),
+      formal: true,
+      background: false,
+      log: evaluation.log_path,
+      exit_code: evaluation.exit_code,
+      error: evaluation.error ?? undefined,
+      evaluation: {
+        evaluation_id: evaluation.evaluation_id,
+        run_number: evaluation.run_number,
+        directory: evaluation.output_directory,
+        code_commit: evaluation.code_commit,
+        output_commit: evaluation.output_commit,
+        archive_error: evaluation.archive_error,
+      },
     },
-  });
+    false,
+    { receipt: true },
+  );
   finishTool(manager, call, text, evaluation.status === "failed");
   if (evaluation.metrics)
     readWithTool(

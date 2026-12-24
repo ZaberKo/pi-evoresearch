@@ -39,8 +39,13 @@ function taskError(job: JobRecord): string | undefined {
   );
 }
 
-export function renderJob(job: JobRecord, detailed = false): string {
+export function renderJob(
+  job: JobRecord,
+  detailed = false,
+  { receipt = false } = {},
+): string {
   return renderTask({ ...job, error: taskError(job) }, detailed, {
+    receipt,
     fields: job.evaluation
       ? [
           `Experiment: run-${job.evaluation.run_number}`,

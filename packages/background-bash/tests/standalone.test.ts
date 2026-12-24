@@ -98,6 +98,7 @@ it("runs the standalone Pi extension, reports pending work to its session and de
         fauxToolCall("background_bash", {
           command:
             'while [ ! -f ready ]; do sleep 0.05; done; printf "%s" "$TEST_SOURCE"',
+          description: "Check environment",
           timeout: 10,
           wait: 0,
         }),
@@ -122,6 +123,9 @@ it("runs the standalone Pi extension, reports pending work to its session and de
         entry.customType === "background_bash.completion",
     );
     expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      content: expect.stringContaining("Description: Check environment"),
+    });
     expect(backgroundReceipts(manager).size).toBe(1);
     const message = entries.find(
       (entry) =>
@@ -129,6 +133,9 @@ it("runs the standalone Pi extension, reports pending work to its session and de
     );
     if (message?.type !== "message" || message.message.role !== "toolResult")
       throw new Error("Missing shell result");
+    expect(JSON.stringify(message.message.content)).not.toMatch(
+      /Description:|Working directory:/,
+    );
     const { job } = message.message.details as { job: { log: string } };
     expect(await readFile(job.log, "utf8")).toBe("session");
   } finally {
