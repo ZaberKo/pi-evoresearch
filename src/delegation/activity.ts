@@ -13,7 +13,7 @@ export class AssistantActivity {
   assertReady() {
     if (!this.controller)
       throw new Error(
-        "Research session could not start its subagent manager. Check the Pi extension settings.",
+        "The Subagents plugin bundled with pi-evoresearch did not initialize.",
       );
   }
 

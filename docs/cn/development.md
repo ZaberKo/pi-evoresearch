@@ -4,15 +4,14 @@
 
 日常使用见[使用指南](usage.md)。本项目需要 Node.js、Git、Git LFS、pnpm，以及已配置模型的 Pi；Node.js 环境要求见 [package.json](../../package.json) 的 `engines`，JavaScript/TypeScript 开发统一使用 pnpm。
 
-后台 Supervisor 和角色子进程需要可从磁盘导入的 Pi SDK，因此启动研究需使用 Node.js 安装的 Pi。仅在宿主内提供虚拟模块、没有对应 SDK 文件的 standalone Pi 不支持此后台运行方式；启动检查会明确报错，不会把内存函数序列化给子进程或悄悄安装另一套 SDK。
+后台 Supervisor 和角色子进程需要可从磁盘导入的 Pi SDK，当前支持 Pi 1.10 及以上的 1.x 版本（见 `package.json` 的 `peerDependencies`）。仅在宿主内提供虚拟模块、没有对应 SDK 文件的 standalone Pi 不支持此后台运行方式；启动检查会明确报错，不会把内存函数序列化给子进程或悄悄安装另一套 SDK。
 
 ## 从源码安装
 
-在仓库根目录执行。EvoResearch 随包提供子 Agent 和后台 Bash。请先停用旧版第三方 `pi-subagents`，仅需另行安装 `pi-web-access`。
+在仓库根目录执行以下命令。Subagents 和 Background Bash 会一起构建并随主包加载。请停用单独安装的版本或其他功能相同的插件，避免冲突。
 
 ```sh
 git lfs install
-pi install npm:pi-web-access
 pnpm pi-sync
 pi install .
 pi list
@@ -22,11 +21,20 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 
 随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。
 
-更新联网插件时运行 `pi update npm:pi-web-access` 并重启 Pi。`pnpm pi-sync` 使用本仓库锁文件安装依赖、检查类型并构建三个包和 Dashboard。
+网页搜索为可选功能。按需执行 `pi install npm:pi-web-access`，更新时执行 `pi update npm:pi-web-access`，然后重启 Pi。
+
+`pnpm pi-sync` 使用本仓库锁文件安装依赖、检查类型并构建三个包和 Dashboard。
 
 若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
 
 包内包含 [prepare-evoresearch](../../skills/prepare-evoresearch/SKILL.md) 和 [create-evoresearch-domain](../../skills/create-evoresearch-domain/SKILL.md)，分别用于准备具体研究和编写领域准备指南。它们由 `package.json` 的 `pi.skills` 声明；不是放进 extensions。用户独立 skill 的路径才是 `.pi/skills/` 或 `~/.pi/agent/skills/`。Pi 的公开说明见[本地包](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md#local-paths)和[扩展](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)。
+
+### 切换安装方式
+
+为避免 Pi 重复加载扩展，切换前先移除旧版本。
+
+- **源码版转 npm 版** — 用 `pi list` 找到 `pi-evoresearch` 的本地路径，执行 `pi remove <路径>`，再执行 `pi install npm:@zaberchann/pi-evoresearch`。源码目录会保留。
+- **npm 版转源码版** — 执行 `pi remove npm:@zaberchann/pi-evoresearch`，再按上面的步骤从源码安装。
 
 ## 命令含义
 

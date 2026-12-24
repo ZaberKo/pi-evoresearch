@@ -62,6 +62,8 @@ Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`
 
 ## OpenAI 网页搜索
 
+以下设置仅适用于可选插件 `pi-web-access`。不需要网页搜索时可以跳过本节。
+
 `pi-web-access` 单独选择模型来调用 OpenAI 网页搜索并整理带引用的回答。即使 Agent 能正常对话，搜索也可能失败。例如，插件 0.48.0 和 0.49.0 可能自动选中 `gpt-6-luna-healthcare`，导致通过 ChatGPT 登录的账号收到 `400 model_not_found`。自动模式下，插件还可能改用 Exa，因此有搜索结果也不代表 OpenAI 搜索成功。
 
 在运行 Pi 的环境中编辑 `~/.pi/agent/web-search.json`，使用 Docker 时请在容器内编辑。将 `openaiSearchModel` 设为账号可用且支持网页搜索的模型，保留已有的代理和 Fake-IP 等配置。下面的设置只影响 OpenAI 搜索，不改变各个 Agent 使用的模型。

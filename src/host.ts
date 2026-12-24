@@ -96,7 +96,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   stop: "Cancel roles and managed processes; keep records and Pi open",
 };
 const HELP = [
-  "/evoresearch check · validate research.md and required Pi plugins",
+  "/evoresearch check · validate task files, baseline results and Git/LFS configuration",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
   "/evoresearch attach [research_id] · connect to a research in this checkout",
   "/evoresearch detach · disconnect this Pi; leave background research running",

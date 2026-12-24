@@ -6,13 +6,14 @@ pi-evoresearch 在项目上并行尝试改进方案。Researcher 提出 proposal
 
 ## 1. 安装并准备项目
 
-使用 Node.js 版 Pi。子 Agent 和后台 Bash 随主包启用。切换前请停用第三方 `pi-subagents`，另行安装并启用 `pi-web-access`。
+使用 Node.js 版 Pi。`pi-evoresearch` 会自动安装本项目的 Subagents 和 Background Bash 插件。请停用单独安装的版本或其他功能相同的插件，避免冲突。
 
 ```sh
 git lfs install
-pi install npm:pi-web-access
 pi install npm:@zaberchann/pi-evoresearch
 ```
+
+如需让 Agent 搜索网页，可另行执行 `pi install npm:pi-web-access`。
 
 如果访问模型或搜索服务需要代理，请在启动 Pi 前[配置代理环境变量](configuration.md#模型和联网工具的代理)。
 
