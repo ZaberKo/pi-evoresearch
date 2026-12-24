@@ -523,8 +523,8 @@ async function runRoleWithStore(
     }
     options.onSession?.(handle);
     if (controller.signal.aborted) abort();
-    // Worker and its helpers have no population queries.
-    for (const tool of ["subagent_spawn", ...queries.map((tool) => tool.name)])
+    // subagent_spawn is intentionally absent when maxDepth is zero.
+    for (const tool of ["subagent_status", ...queries.map((tool) => tool.name)])
       if (!handle.session.getAllTools().some((t) => t.name === tool))
         throw new Error("Required research tool is missing: " + tool);
     const identity = await processIdentity(process.pid);

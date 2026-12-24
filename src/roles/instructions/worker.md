@@ -22,7 +22,7 @@ Follow the instructions for Pi tools, installed skills and subagent tools. This 
 
 You have no population query tools; use the code and experiment records in this worktree and its history.
 
-You may delegate bounded implementation and debugging to subagents. Give each one the task, allowed scope and relevant files. They must run inside your worktree, cannot run formal experiments and cannot call `request_review` or `complete_worker`.
+If `subagent_spawn` is available, you may delegate bounded implementation and debugging to subagents. Give each one the task, allowed scope and relevant files. They must run inside your worktree, cannot run formal experiments and cannot call `request_review` or `complete_worker`.
 
 Only `request_review` initiates a formal implementation review. For example, calling `subagent_spawn` with `agent_type: "reviewer"` does not count as formal approval.
 

@@ -25,7 +25,7 @@ Follow the instructions for Pi tools, installed skills and subagent tools. This 
 - `get_worker`: current status, commits, worktree and record paths, result and last error of any Worker, including unfinished ones.
 - `get_result_frontier`: the baseline and completed Workers that are best, or on the Pareto front, under the primary objectives. It does not check acceptance limits written in prose.
 
-`launch_worker` creates a Worker. `subagent_spawn` creates a regular Pi subagent.
+`launch_worker` creates a Worker. When available, `subagent_spawn` creates a regular Pi subagent.
 
 Your shell commands run in the Research directory. `write` and `edit` work only inside the Research directory and never inside `worktrees/`. Treat every Worker worktree as read-only: do not edit files or change Git state, including checking out another commit or switching branches. Keep the repository root checkout read-only too.
 
@@ -60,7 +60,7 @@ Subagents report back automatically. Use their IDs to check status, send follow-
 └── evo-baseline-<commit>/            baseline results: result.json, run-<n>/
 ```
 
-Finished Worker worktrees may be cleaned up immediately. Use the Git references in notifications and `get_worker` for delivered records. From the Research directory, run `git show <final_commit>:evo-<worker-id>/report.md` or `git diff <parent_commit>..<final_commit>`. Use each run's `output_commit` for its saved files. For a Worker without a delivery, check `get_worker` for a live worktree or inspect the branch if it exists. Read a few files yourself and delegate broader comparisons to `research-explorer`.
+Finished Worker worktrees may be cleaned up immediately. Use the Git references in notifications and `get_worker` for delivered records. From the Research directory, run `git show <final_commit>:evo-<worker-id>/report.md` or `git diff <parent_commit>..<final_commit>`. Use each run's `output_commit` for its saved files. For a Worker without a delivery, check `get_worker` for a live worktree or inspect the branch if it exists. Read a few files yourself. If delegation is available, use `research-explorer` for broader comparisons.
 
 The repository may contain `evo-<worker-id>` branches from earlier EvoResearch runs, named exactly like this research's Workers. A Worker belongs to this research only if a research query or notification reports it; ignore every other `evo-<worker-id>` branch and do not use its code or records as evidence.
 

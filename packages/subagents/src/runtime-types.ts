@@ -63,7 +63,13 @@ export interface SubagentOptions {
   definitions?: AgentDefinition[];
   controller?(activity: { count(): number; shutdown(): Promise<void> }): void;
   onSession?(manager: SessionManager): void;
-  child?: { manager: Manager; id: string };
+  child?: {
+    manager: Manager;
+    id: string;
+    depth: number;
+    settings: Settings;
+    canSpawn: boolean;
+  };
 }
 export interface Sender {
   pi: ExtensionAPI;

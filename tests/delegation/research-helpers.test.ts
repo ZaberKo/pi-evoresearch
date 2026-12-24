@@ -122,6 +122,7 @@ it.each([
     const scheduler = new LLMRequestHandler(queue.openSource(role), 30000);
     try {
       const runtime = await createContextRuntime(agentDir, fake.provider);
+      await writeFile(join(agentDir, "subagents.json"), '{"maxDepth":1}');
       const handle = await withRuntimeScope(cwd, () =>
         createResearchSession({
           role,
@@ -161,6 +162,7 @@ it.each([
           "get_result_frontier",
         ])
           expect(childTools.includes(name)).toBe(role !== "worker");
+        expect(childTools).not.toContain("subagent_spawn");
         expect(childTools).not.toContain("complete_worker");
         expect(childTools).not.toContain("launch_worker");
         expect(childTools).not.toContain("approve_review");

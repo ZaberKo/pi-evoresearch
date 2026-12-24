@@ -14,6 +14,7 @@ import {
   fauxToolCall as call,
 } from "@earendil-works/pi-ai";
 import { prepare } from "../src/child.js";
+import { createSubagentExtension } from "../src/index.js";
 import { Manager } from "../src/manager.js";
 import { registerTools } from "../src/tools.js";
 import type {
@@ -94,7 +95,7 @@ async function fixture(persist = true, standalone = false) {
           pi,
           ctx,
           options,
-          settings: { maxDepth: 2, maxConcurrent: 2 },
+          settings: { maxDepth: 2, maxSubagents: 2 },
           definitions: [
             {
               name: "general",
@@ -249,7 +250,7 @@ it("limits the entire tree, rejects sibling messages and stops a subtree without
   fake.setResponses([reply("one"), reply("two"), reply("root")]);
   const a = spawn(),
     b = spawn();
-  expect(() => spawn()).toThrow("concurrency");
+  expect(() => spawn()).toThrow("maxSubagents: 2");
   await expect(manager.send(manager.rootId, "foobar", "no")).rejects.toThrow(
     "direct",
   );
@@ -363,6 +364,39 @@ it("explains how to correct rejected subagent requests", async () => {
   root.settings.maxDepth = 0;
   expect(() => spawn()).toThrow("depth limit reached (maxDepth: 0)");
 });
+
+it.each(["general", "fork"])(
+  "omits spawn from %s at the depth limit, including follow-ups",
+  async (type) => {
+    const { manager, fake, root, spawn, sessions } = await fixture();
+    root.extension = createSubagentExtension;
+    root.settings.maxDepth = 1;
+    const registered: string[][] = [];
+    const create = root.options.createChild!;
+    root.options.createChild = async (input) => {
+      const session = await create(input);
+      registered.push(session.getAllTools().map((t) => t.name));
+      return session;
+    };
+    fake.setResponses([
+      reply("done"),
+      reply("parent received"),
+      reply("done again"),
+    ]);
+    const child = spawn(type);
+    manager.detach();
+    await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("done"));
+    manager.attach(root);
+    await manager.send(manager.rootId, child.id, "continue");
+    manager.detach();
+    await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("done again"));
+    expect(registered).toHaveLength(2);
+    for (const tools of [...registered, ...sessions.map((s) => s.tools)]) {
+      expect(tools).not.toContain("subagent_spawn");
+      expect(tools).toContain("send_message");
+    }
+  },
+);
 
 it("drains a nested result before returning the outer completion", async () => {
   const { manager, spawn, fake, root } = await fixture();

@@ -35,26 +35,48 @@ export interface AgentDefinition {
 }
 
 export interface Settings {
-  maxConcurrent: number;
+  maxSubagents: number;
   maxDepth: number;
 }
 
-export const configKey = "@zaberchann/pi-subagents";
+type ConfigContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted">;
 
-export function readSettings(settings: object): Settings {
-  const value = (settings as Record<string, unknown>)[configKey];
-  if (
-    value !== undefined &&
-    (!value || typeof value !== "object" || Array.isArray(value))
-  )
-    throw new Error(`${configKey} must be an object in settings.json.`);
-  const { maxConcurrent = 8, maxDepth = 2 } = (value ??
-    {}) as Partial<Settings>;
-  if (!Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1)
-    throw new Error("maxConcurrent must be a positive integer.");
-  if (!Number.isSafeInteger(maxDepth) || maxDepth < 0)
-    throw new Error("maxDepth must be a non-negative integer.");
-  return { maxConcurrent, maxDepth };
+function configDirs(ctx: ConfigContext, options: SubagentOptions) {
+  const dirs = [options.agentDir ?? getAgentDir()];
+  if (ctx.isProjectTrusted())
+    dirs.push(join(options.configRoot ?? ctx.cwd, ".pi"));
+  return dirs;
+}
+
+export function readSettings(
+  ctx: ConfigContext,
+  options: SubagentOptions,
+): Settings {
+  const settings = { maxSubagents: 8, maxDepth: 2 };
+  for (const dir of configDirs(ctx, options)) {
+    const file = join(dir, "subagents.json");
+    if (!existsSync(file)) continue;
+    try {
+      const value = JSON.parse(readFileSync(file, "utf8"));
+      if (!value || typeof value !== "object" || Array.isArray(value))
+        throw new Error("Expected a JSON object.");
+      const {
+        maxSubagents = settings.maxSubagents,
+        maxDepth = settings.maxDepth,
+      } = value;
+      if (!Number.isSafeInteger(maxSubagents) || maxSubagents < 1)
+        throw new Error("maxSubagents must be a positive integer.");
+      if (!Number.isSafeInteger(maxDepth) || maxDepth < 0)
+        throw new Error("maxDepth must be a non-negative integer.");
+      settings.maxSubagents = maxSubagents;
+      settings.maxDepth = maxDepth;
+    } catch (error) {
+      throw new Error(
+        `Cannot load ${file}: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }
+  return settings;
 }
 
 function field(value: unknown, key: string): string {
@@ -90,17 +112,15 @@ export function parseAgentMarkdown(markdown: string): AgentDefinition {
 }
 
 export function loadDefinitions(
-  ctx: Pick<ExtensionContext, "cwd" | "isProjectTrusted">,
+  ctx: ConfigContext,
   options: SubagentOptions,
   warn: (message: string) => void,
 ): AgentDefinition[] {
   const agents = new Map<string, AgentDefinition>();
   const paths = [
     fileURLToPath(new URL("../agents/", import.meta.url)),
-    join(options.agentDir ?? getAgentDir(), "agents"),
+    ...configDirs(ctx, options).map((dir) => join(dir, "agents")),
   ];
-  if (ctx.isProjectTrusted())
-    paths.push(join(options.configRoot ?? ctx.cwd, ".pi", "agents"));
   for (const path of paths) {
     if (!existsSync(path)) continue;
     const names = readdirSync(path, { withFileTypes: true })

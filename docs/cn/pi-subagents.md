@@ -103,18 +103,17 @@ effort: high
 
 ## 配置
 
-在 `~/.pi/agent/settings.json` 或受信任项目的 `.pi/settings.json` 中设置。默认值如下。
+插件不会自动创建配置文件。需要调整时，创建全局配置 `~/.pi/agent/subagents.json` 或受信任项目的 `.pi/subagents.json`。项目配置只覆盖同名字段。默认值如下。
 
 ```json
 {
-  "@zaberchann/pi-subagents": {
-    "maxConcurrent": 8,
-    "maxDepth": 2
-  }
+  "maxSubagents": 8,
+  "maxDepth": 2
 }
 ```
 
-根会话深度为 0，默认可创建子 Agent 和孙级 Agent。每棵树内所有运行中的子 Agent 共享并发上限，空闲会话不占名额。超限时立即拒绝新委派。
+- `maxSubagents` 限制同一主会话下所有层级中同时运行的子 Agent 数量。主 Agent 和空闲的子 Agent 不计入。达到上限后，创建或重新激活子 Agent 会直接报错，不排队。
+- `maxDepth` 限制委派深度。主 Agent 为第 0 层，默认可创建子 Agent 和孙级 Agent。达到上限的 Agent 不提供 `subagent_spawn` 工具，`fork` 也遵循此规则。设为 0 时，主 Agent 也无法创建子 Agent。
 
 ## 生命周期与历史
 

@@ -47,9 +47,11 @@ function summary(info: Info) {
   return `${info.id} · ${info.agent_type} · ${info.status} · ${info.description}`;
 }
 
-export function registerTools(
+type Current = () => { manager: AgentManager; self: string };
+
+export function registerSpawn(
   pi: ExtensionAPI,
-  current: () => { manager: AgentManager; self: string },
+  current: Current,
   definitions: () => AgentDefinition[],
 ) {
   pi.registerTool({
@@ -100,6 +102,14 @@ export function registerTools(
     },
     ...spawnRenderer,
   });
+}
+
+export function registerTools(
+  pi: ExtensionAPI,
+  current: Current,
+  definitions?: () => AgentDefinition[],
+) {
+  if (definitions) registerSpawn(pi, current, definitions);
   pi.registerTool({
     name: "subagent_status",
     label: "Subagent status",

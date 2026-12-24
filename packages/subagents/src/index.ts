@@ -9,7 +9,7 @@ import {
   type AgentDefinition,
 } from "./definitions.js";
 import { Manager } from "./manager.js";
-import { registerTools } from "./tools.js";
+import { registerSpawn, registerTools } from "./tools.js";
 import { registerPanel } from "./dock.js";
 import type { Sender, SubagentOptions } from "./runtime-types.js";
 
@@ -44,24 +44,31 @@ export function createSubagentExtension(
       return { manager, self: child?.id ?? manager.rootId };
     }
 
-    registerTools(pi, current, () => definitions);
+    registerTools(pi, current, child?.canSpawn ? () => definitions : undefined);
     for (const [type, renderer] of messageRenderers)
       pi.registerMessageRenderer(type, renderer);
     const panel = child ? undefined : registerPanel(pi);
 
+    let settings = child?.settings;
     function attach(ctx: ExtensionContext) {
       const warn = (message: string) =>
         ctx.hasUI
           ? ctx.ui.notify(message, "warning")
           : process.emitWarning(message);
       definitions = loadDefinitions(ctx, options, warn);
+      if (!settings) {
+        // Only session_start has the root's working directory and trust decision.
+        settings = readSettings(ctx, options);
+        if (settings.maxDepth > 0)
+          registerSpawn(pi, current, () => definitions);
+      }
       const sender: Sender = {
         pi,
         ctx,
         definitions,
         options,
         extension: createSubagentExtension,
-        settings: readSettings(pi.getSettings()),
+        settings,
         changed: panel?.refresh,
       };
       if (child) {

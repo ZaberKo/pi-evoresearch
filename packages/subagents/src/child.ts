@@ -75,7 +75,7 @@ export async function standaloneSession(
     projectTrusted: ctx.isProjectTrusted(),
   });
   const tools = pi.getAllTools();
-  const plugin = tools.find((t) => t.name === "subagent_spawn")?.sourceInfo
+  const plugin = tools.find((t) => t.name === "subagent_status")?.sourceInfo
     .path;
   const commands = pi.getCommands();
   const sources = [

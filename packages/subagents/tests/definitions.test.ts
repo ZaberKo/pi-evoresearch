@@ -17,7 +17,6 @@ import {
   useContextDirectories,
 } from "./fixtures/runtime.js";
 import {
-  configKey,
   loadDefinitions,
   parseAgentMarkdown,
   readSettings,
@@ -25,32 +24,29 @@ import {
 import { createSubagentExtension } from "../src/index.js";
 const temp = useContextDirectories("delegation-definitions-");
 
-it("reads Pi settings with trusted per-project overrides and sensible defaults", () => {
+it("reads subagents.json from the agent directory and trusted project root", () => {
   const cwd = temp(),
-    agentDir = temp();
-  expect(readSettings({})).toEqual({ maxDepth: 2, maxConcurrent: 8 });
-  mkdirSync(join(cwd, ".pi"));
+    agentDir = temp(),
+    configRoot = temp();
+  const read = (trusted: boolean) =>
+    readSettings(
+      { cwd, isProjectTrusted: () => trusted },
+      { agentDir, configRoot },
+    );
+  expect(read(true)).toEqual({ maxSubagents: 8, maxDepth: 2 });
+  mkdirSync(join(configRoot, ".pi"));
+  const project = join(configRoot, ".pi/subagents.json");
   writeFileSync(
-    join(cwd, ".pi/settings.json"),
-    JSON.stringify({ [configKey]: { maxDepth: 1 } }),
+    join(agentDir, "subagents.json"),
+    '{"maxSubagents":5,"maxDepth":3}',
   );
-  writeFileSync(
-    join(agentDir, "settings.json"),
-    JSON.stringify({ [configKey]: { maxDepth: 3, maxConcurrent: 5 } }),
-  );
-  const settings = SettingsManager.create(cwd, agentDir, {
-    projectTrusted: true,
-  });
-  expect(readSettings(settings.getSettings())).toEqual({
-    maxDepth: 1,
-    maxConcurrent: 5,
-  });
-  expect(() => readSettings({ [configKey]: { maxConcurrent: 0 } })).toThrow(
-    /maxConcurrent/,
-  );
-  expect(() => readSettings({ [configKey]: { maxDepth: 1.5 } })).toThrow(
-    /maxDepth/,
-  );
+  writeFileSync(project, '{"maxDepth":0}');
+  expect(read(false)).toEqual({ maxSubagents: 5, maxDepth: 3 });
+  expect(read(true)).toEqual({ maxSubagents: 5, maxDepth: 0 });
+  for (const data of ['{"maxSubagents":0}', '{"maxDepth":1.5}', "null", "{"]) {
+    writeFileSync(project, data);
+    expect(() => read(true)).toThrow(project);
+  }
 });
 
 const definition = (name: string, description: string) => `---
@@ -112,65 +108,79 @@ it("loads built-ins, user profiles, trusted project overrides and host definitio
   expect(host.find((a) => a.name === "explorer")?.description).toBe("Host");
 });
 
-it("advertises the actual presets and custom agent to the model on its first request", async () => {
-  const cwd = temp(),
-    agentDir = temp();
-  mkdirSync(join(agentDir, "agents"));
-  writeFileSync(
-    join(agentDir, "agents/cases.md"),
-    definition("edge-cases", "Find edge cases"),
-  );
-  const fake = fauxProvider({
-    provider: "introspection",
-    models: [{ id: "test" }],
-    tokensPerSecond: Infinity,
-  });
-  const runtime = await createContextRuntime(agentDir, fake.provider);
-  const settingsManager = SettingsManager.inMemory();
-  const loader = new DefaultResourceLoader({
-    cwd,
-    agentDir,
-    settingsManager,
-    noExtensions: true,
-    noContextFiles: true,
-    noSkills: true,
-    noPromptTemplates: true,
-    noThemes: true,
-    extensionFactories: [createSubagentExtension({ agentDir })],
-  });
-  await loader.reload();
-  let description = "";
-  fake.setResponses([
-    (context) => {
-      description =
-        getCurrentTools(context.messages)?.find(
-          (t) => t.name === "subagent_spawn",
-        )?.description ?? "";
-      return fauxAssistantMessage("ok");
-    },
-  ]);
-  const { session } = await createAgentSession({
-    cwd,
-    agentDir,
-    modelRuntime: runtime,
-    model: fake.getModel(),
-    settingsManager,
-    sessionManager: SessionManager.inMemory(cwd),
-    resourceLoader: loader,
-  });
-  try {
-    await session.bindExtensions({});
-    await session.prompt("Which agents are available?");
-    expect(description).toContain("edge-cases: Find edge cases");
-    expect(description).toContain("reviewer");
-  } finally {
-    await session.extensionRunner.emit({
-      type: "session_shutdown",
-      reason: "quit",
+it.each([0, 2])(
+  "registers spawn and advertises presets only when allowed (maxDepth %i)",
+  async (maxDepth) => {
+    const cwd = temp(),
+      agentDir = temp();
+    writeFileSync(
+      join(agentDir, "subagents.json"),
+      JSON.stringify({ maxDepth }),
+    );
+    mkdirSync(join(agentDir, "agents"));
+    writeFileSync(
+      join(agentDir, "agents/cases.md"),
+      definition("edge-cases", "Find edge cases"),
+    );
+    const fake = fauxProvider({
+      provider: "introspection",
+      models: [{ id: "test" }],
+      tokensPerSecond: Infinity,
     });
-    session.dispose();
-  }
-});
+    const runtime = await createContextRuntime(agentDir, fake.provider);
+    const settingsManager = SettingsManager.inMemory();
+    const loader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      settingsManager,
+      noExtensions: true,
+      noContextFiles: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      extensionFactories: [createSubagentExtension({ agentDir })],
+    });
+    await loader.reload();
+    let description = "";
+    fake.setResponses([
+      (context) => {
+        description =
+          getCurrentTools(context.messages)?.find(
+            (t) => t.name === "subagent_spawn",
+          )?.description ?? "";
+        return fauxAssistantMessage("ok");
+      },
+    ]);
+    const { session } = await createAgentSession({
+      cwd,
+      agentDir,
+      modelRuntime: runtime,
+      model: fake.getModel(),
+      settingsManager,
+      sessionManager: SessionManager.inMemory(cwd),
+      resourceLoader: loader,
+    });
+    try {
+      await session.bindExtensions({});
+      await session.prompt("Which agents are available?");
+      const tools = session.getAllTools().map((t) => t.name);
+      expect(tools).toContain("subagent_status");
+      if (!maxDepth) {
+        expect(tools).not.toContain("subagent_spawn");
+        expect(description).toBe("");
+        return;
+      }
+      expect(description).toContain("edge-cases: Find edge cases");
+      expect(description).toContain("reviewer");
+    } finally {
+      await session.extensionRunner.emit({
+        type: "session_shutdown",
+        reason: "quit",
+      });
+      session.dispose();
+    }
+  },
+);
 
 it("accepts omitted or null effort and rejects the inherit string", () => {
   const parse = (field: string) =>

@@ -80,18 +80,17 @@ A child can only narrow the parent's tool set. In ordinary Pi sessions the plugi
 
 ## Limits
 
-Set these defaults in `~/.pi/agent/settings.json` or a trusted project's `.pi/settings.json`.
+The defaults below apply without a configuration file. To override them, create `~/.pi/agent/subagents.json` or a trusted project's `.pi/subagents.json`. Project settings override individual global fields.
 
 ```json
 {
-  "@zaberchann/pi-subagents": {
-    "maxConcurrent": 8,
-    "maxDepth": 2
-  }
+  "maxSubagents": 8,
+  "maxDepth": 2
 }
 ```
 
-All active descendants of one root share the limit. The root is at depth 0. A depth of 2 permits children and grandchildren. Spawns over either limit fail immediately. An idle child releases its slot.
+- `maxSubagents` counts running subagents across all levels of one root session. The root and idle subagents do not count. At the limit, starting or reactivating a subagent fails immediately.
+- `maxDepth` counts levels from the root (0). The default allows children and grandchildren. Agents at the limit have no `subagent_spawn` tool, including forks. Set this to 0 to disable spawning.
 
 ## License
 

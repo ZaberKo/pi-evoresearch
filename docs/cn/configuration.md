@@ -56,7 +56,7 @@
 
 模型名使用 Pi 可用的 `provider/model`。`thinkingLevel` 可选 `off/minimal/low/medium/high/xhigh/max`。凭据沿用 Pi 的 `auth.json`、`models.json`、环境变量和可发现插件 provider，不复制密钥进研究配置或数据库。
 
-子 Agent 的模型和思考等级按以下优先级分别选择。调用参数 `model`、`effort` 优先，其次使用 Agent Markdown 中的设置，未指定时继承父会话。内置预设和 `research-explorer` 均不固定模型或思考等级。[并发与递归深度](pi-subagents.md#配置)在 Pi 的 settings.json 中配置。
+子 Agent 的模型和思考等级按以下优先级分别选择。调用参数 `model`、`effort` 优先，其次使用 Agent Markdown 中的设置，未指定时继承父会话。内置预设和 `research-explorer` 均不固定模型或思考等级。在 `subagents.json` 中设置[子 Agent 数量和递归深度上限](pi-subagents.md#配置)。
 
 Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](pi-background-bash.md#shell-配置和环境)。
 

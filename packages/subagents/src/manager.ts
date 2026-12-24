@@ -164,9 +164,9 @@ export class Manager implements AgentManager {
   }
 
   private available(parent: Sender) {
-    if (this.runs.size >= parent.settings.maxConcurrent)
+    if (this.runs.size >= parent.settings.maxSubagents)
       throw new Error(
-        "Subagent concurrency limit reached. Wait for a subagent to finish.",
+        `Subagent limit reached (maxSubagents: ${parent.settings.maxSubagents}). Wait for a subagent to finish.`,
       );
   }
 
@@ -174,16 +174,7 @@ export class Manager implements AgentManager {
     const parent = this.sender(parentId);
     if (!params.task.trim() || !params.description.trim())
       throw new Error("Provide a task and a short description.");
-    let depth = 1;
-    for (
-      let id = parentId;
-      id !== this.rootId;
-      id = this.requireAgent(id).parent_id
-    ) {
-      depth++;
-      if (depth > parent.settings.maxDepth) break;
-    }
-    if (depth > parent.settings.maxDepth)
+    if ((parent.options.child?.depth ?? 0) >= parent.settings.maxDepth)
       throw new Error(
         `Subagent depth limit reached (maxDepth: ${parent.settings.maxDepth}).`,
       );
@@ -252,10 +243,20 @@ export class Manager implements AgentManager {
     prompt?: string,
   ) {
     const { id } = info;
+    // Both new tasks and follow-ups start a new SDK session.
+    const depth = (parent.options.child?.depth ?? 0) + 1;
+    if (depth >= parent.settings.maxDepth)
+      plan.tools = plan.tools.filter((name) => name !== "subagent_spawn");
     const child = parent.extension({
       ...parent.options,
       configRoot: parent.options.configRoot ?? parent.ctx.cwd,
-      child: { manager: this, id },
+      child: {
+        manager: this,
+        id,
+        depth,
+        settings: parent.settings,
+        canSpawn: plan.tools.includes("subagent_spawn"),
+      },
     });
     const input: ChildInput = {
       ...plan,
