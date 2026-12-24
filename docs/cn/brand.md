@@ -40,17 +40,19 @@ pi-evoresearch 的标志是一棵由正方形搭成的分形树：从基线长�
 | 谱系 | `--color-accent`（#70e5bb）       | `--color-accent`（#16a878）       |
 | 分枝 | `--color-brand-branch`（#465456） | `--color-brand-branch`（#c3cdcd） |
 
-favicon 跟随系统主题：浅色为 #16a878 / #a9b6b7，深色为 #70e5bb / #5e6d6f，分枝比界面中稍亮，以便在浏览器标签栏上辨认。banner 固定使用深色背景 #0c1011，在 GitHub 浅色和深色主题中外观相同。
+favicon 跟随系统主题：浅色为 #16a878 / #a9b6b7，深色为 #70e5bb / #5e6d6f，分枝比界面中稍亮，以便在浏览器标签栏上辨认。README 横幅和流程图通过 `prefers-color-scheme` 跟随浏览器的配色偏好，深色背景为 #0c1011，浅色背景为 #f4f7f7。流程图沿用 Dashboard 的角色配色，Researcher 为绿色，Worker 为蓝色，Reviewer 为紫色。
 
 ## 字体
 
 标志文字使用 Inter Variable（`@fontsource-variable/inter`，SIL Open Font License 1.1），与 Dashboard 界面字体相同。
 
-| 位置           | 字号 | 字重（`evo` / `research`） | 字距    | 颜色（`evo` / `research`） |
+| 位置           | 字号 | 字重（`evo` / `research`） | 字距    | 深色主题（`evo` / `research`） |
 | -------------- | ---- | -------------------------- | ------- | -------------------------- |
 | Dashboard 侧栏 | 16px | 600 / 420                  | −0.02em | 主文字色 / 次要文字色      |
 | banner 字标    | 62px | 600 / 420                  | −2.2px  | #ffffff / #869597          |
 | banner 副标题  | 22px | 420                        | 0       | #869597                    |
+
+浅色横幅的字标使用 #172021 / #536568，副标题使用 #536568。
 
 字标始终为小写 `evoresearch`。banner 副标题为 “Evolutionary AutoResearch for Pi”，其中 `AutoResearch` 的 A 和 R 大写。代码等宽字体 JetBrains Mono 不用于标志。
 
@@ -72,6 +74,7 @@ banner 中的文字已转为轮廓路径，因为 GitHub 以图片显示 SVG 时
 | `web/src/theme/tokens.css`                 | `--color-brand-branch`                            |
 | `web/src/assets/favicon.svg`               | favicon                                           |
 | `docs/assets/evoresearch-banner.svg`       | README banner，1280 × 320                         |
+| `docs/assets/agent-workflow.svg`           | 三类 Agent 的异步研究流程图                       |
 | `docs/assets/evoresearch-construction.svg` | 本页构造示意图                                    |
 
 标志路径按上述构造计算，放入 48 × 48 网格并四周留 1 个单位，坐标保留两位小数。

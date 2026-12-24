@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 442" width="1200" height="442" role="img" aria-labelledby="title desc">
+  <title id="title">Asynchronous research across three Git branches</title>
+  <desc id="desc">The Researcher selects a parent and proposes a change for each Worker. Worker 1 is coding while Reviewer 2 checks Worker 2's changes. Worker 3 has passed review, run its experiment and reported its results to the Researcher.</desc>
+  <style>
+    text { font: 18px Arial, sans-serif; text-anchor: middle; fill: #b4c4c4 }
+    .heading { font-size: 19px; font-weight: bold; fill: #dce8e7 }
+    .label { font-size: 22px; font-weight: bold; fill: #eff7f6 }
+    .highlight { fill: #77ebc1 }
+    .pending { fill: #879b9c }
+    .box { fill: #182223; stroke: #354445 }
+    .current { fill: #10372f; stroke: #62dcb1; stroke-width: 2 }
+    .future { fill: #101718; stroke: #283435 }
+    .link { fill: none; stroke: #8b9fa0; stroke-width: 2; marker-end: url(#arrow) }
+    .next { stroke: #536566; stroke-dasharray: 5 5; marker-end: url(#muted) }
+    .return { stroke: #70e5bb; stroke-width: 2.5; marker-end: url(#mint) }
+    .worker { fill: #85b9ff }
+    .reviewer { fill: #c4a3ff }
+    .coding { fill: #162b45; stroke: #85b9ff }
+    .reviewing { fill: #2c2142; stroke: #c4a3ff }
+    @media (prefers-color-scheme: light) {
+      .canvas { fill: #f4f7f7 }
+      text { fill: #465456 }
+      .heading, .label { fill: #172021 }
+      .highlight { fill: #00734f }
+      .worker { fill: #205dbd }
+      .reviewer { fill: #7041bd }
+      .pending { fill: #637376 }
+      .box { fill: white; stroke: #c3cdcd }
+      .future { fill: #edf1f1; stroke: #dce4e4 }
+      .current { fill: #def5ec; stroke: #16a878 }
+      .coding { fill: #e4efff; stroke: #2f6fdc }
+      .reviewing { fill: #f1eaff; stroke: #7b4fd8 }
+      .link { stroke: #677b7d }
+      .next { stroke: #a9b6b7 }
+      .return { stroke: #16a878 }
+      #arrow path, circle { fill: #677b7d }
+      #muted path { fill: #a9b6b7 }
+      #mint path { fill: #16a878 }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#8b9fa0"/>
+    </marker>
+    <marker id="muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#536566"/>
+    </marker>
+    <marker id="mint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#70e5bb"/>
+    </marker>
+    <rect id="stage" width="194" height="84" rx="10"/>
+  </defs>
+  <rect class="canvas" width="1200" height="442" rx="16" fill="#0c1011"/>
+  <text class="heading" x="374" y="39">Implementation</text>
+  <text class="heading" x="608" y="39">Code review</text>
+  <text class="heading" x="842" y="39">Formal experiment</text>
+  <text class="heading" x="1076" y="39">Results</text>
+
+  <rect class="current" x="27" y="138" width="188" height="134" rx="12"/>
+  <text class="label highlight" x="121" y="181">Researcher</text>
+  <text x="121" y="215">Select a parent</text>
+  <text x="121" y="240">Propose a change</text>
+  <path class="link" d="M215 205H273"/>
+  <path class="link" d="M245 205V114Q245 101 258 101H273"/>
+  <path class="link" d="M245 205V296Q245 309 258 309H273"/>
+  <circle cx="245" cy="205" r="4" fill="#8b9fa0"/>
+
+  <g transform="translate(0 59)">
+    <use href="#stage" x="277" class="current coding"/>
+    <text x="374" y="36" class="label worker">Worker 1</text>
+    <text x="374" y="63">Implementing</text>
+    <path class="link next" d="M475 42H507"/>
+    <use href="#stage" x="511" class="future"/>
+    <text x="608" y="49" class="pending">Not requested</text>
+    <path class="link next" d="M709 42H741"/>
+    <use href="#stage" x="745" class="future"/>
+    <text x="842" y="49" class="pending">Not started</text>
+    <path class="link next" d="M943 42H975"/>
+    <use href="#stage" x="979" class="future"/>
+    <text x="1076" y="49" class="pending">Pending</text>
+  </g>
+  <g transform="translate(0 163)">
+    <use href="#stage" x="277" class="box"/>
+    <text x="374" y="36" class="label worker">Worker 2</text>
+    <text x="374" y="63">Submitted</text>
+    <path class="link" d="M475 42H507"/>
+    <use href="#stage" x="511" class="current reviewing"/>
+    <text x="608" y="36" class="label reviewer">Reviewer 2</text>
+    <text x="608" y="63">Reviewing</text>
+    <path class="link next" d="M709 42H741"/>
+    <use href="#stage" x="745" class="future"/>
+    <text x="842" y="49" class="pending">Awaiting approval</text>
+    <path class="link next" d="M943 42H975"/>
+    <use href="#stage" x="979" class="future"/>
+    <text x="1076" y="49" class="pending">Pending</text>
+  </g>
+  <g transform="translate(0 267)">
+    <use href="#stage" x="277" class="box"/>
+    <text x="374" y="36" class="label worker">Worker 3</text>
+    <text x="374" y="63">Submitted</text>
+    <path class="link" d="M475 42H507"/>
+    <use href="#stage" x="511" class="box"/>
+    <text x="608" y="36" class="label reviewer">Reviewer 3</text>
+    <text x="608" y="63">Approved</text>
+    <path class="link" d="M709 42H741"/>
+    <use href="#stage" x="745" class="box"/>
+    <text x="842" y="49" class="label">Completed</text>
+    <path class="link return" d="M943 42H975"/>
+    <use href="#stage" x="979" class="current"/>
+    <text x="1076" y="49" class="label highlight">Archived</text>
+  </g>
+  <path class="link return" d="M1076 352V392Q1076 407 1061 407H136Q121 407 121 392V277"/>
+  <text x="600" y="392" class="heading highlight">Worker 3 reports its results while Workers 1 and 2 continue.</text>
+</svg>
