@@ -198,18 +198,11 @@ try {
       dependencies: { [manifest.name]: "file:" + rootArchive },
     }),
   );
-  // pnpm 11+ reads build approval from the workspace configuration, not package.json.
   await writeFile(
     join(consumer, "pnpm-workspace.yaml"),
-    "allowBuilds:\n  better-sqlite3: true\noverrides:\n" +
-      overrides.join("\n") +
-      "\n",
+    "overrides:\n" + overrides.join("\n") + "\n",
   );
   await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
-    cwd: consumer,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  await exec("pnpm", ["rebuild", "better-sqlite3"], {
     cwd: consumer,
     maxBuffer: 4 * 1024 * 1024,
   });
