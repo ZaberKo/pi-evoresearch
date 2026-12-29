@@ -9,7 +9,7 @@ import {
 } from "../supervisor/researcher-context.js";
 import { researchTask } from "../task/index.js";
 import { dirname, resolve } from "node:path";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Role, SessionRef } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store } from "../store/index.js";
@@ -265,13 +265,6 @@ async function runRoleWithStore(
   let sessionPublisher: SessionPublisher | undefined;
   let researcherInbox: ResearcherInbox | undefined;
   let promptWork: Promise<unknown> | undefined;
-  const runtime =
-    options.modelRuntime ??
-    (await ModelRuntime.create({
-      authPath: resolve(agentDir, "auth.json"),
-      modelsPath: resolve(agentDir, "models.json"),
-      allowModelNetwork: false,
-    }));
   const modelRequests = new LLMRequestHandler(
     {
       acquire: (requestId, subagentOrder) =>
@@ -487,7 +480,7 @@ async function runRoleWithStore(
                 store.snapshot(research.research_id),
               )
           : undefined,
-      modelRuntime: runtime,
+      modelRuntime: options.modelRuntime,
       activity,
       onActivityChange:
         role === "researcher"

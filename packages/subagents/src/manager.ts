@@ -357,6 +357,9 @@ export class Manager implements AgentManager {
           });
         } finally {
           session.dispose();
+          // Only standalone sessions own their runtime. Hosts may share one across the tree.
+          if (!parent.options.createChild)
+            await session.modelRuntime.dispose?.();
         }
       }
       this.detach(id);

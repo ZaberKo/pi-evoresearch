@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -19,6 +19,57 @@ import {
 } from "../support/pi-context.js";
 
 const directory = useContextDirectories();
+
+it.each(["owned", "shared"])(
+  "retires only a session-owned model runtime (%s)",
+  async (ownership) => {
+    const cwd = directory();
+    const agentDir = join(cwd, "agent");
+    mkdirSync(agentDir);
+    const modelsPath = join(agentDir, "models.json");
+    writeFileSync(
+      modelsPath,
+      JSON.stringify({
+        providers: {
+          faux: {
+            api: "openai-completions",
+            baseUrl: "https://example.invalid/v1",
+            apiKey: "test",
+            models: [{ id: "test" }],
+          },
+        },
+      }),
+    );
+    const modelRuntime =
+      ownership === "shared"
+        ? await ModelRuntime.create({
+            modelsPath,
+            authPath: join(agentDir, "auth.json"),
+            allowModelNetwork: false,
+          })
+        : undefined;
+    try {
+      const handle = await createResearchSession({
+        role: "worker",
+        cwd,
+        configRoot: cwd,
+        agentDir,
+        modelRuntime,
+        config,
+        initialPrompt: "Check runtime ownership",
+      });
+      const runtime = handle.runtime;
+      await handle.dispose();
+      const result = await runtime.refresh({
+        allowNetwork: false,
+        providers: [],
+      });
+      expect(result.aborted).toBe(ownership === "owned");
+    } finally {
+      await modelRuntime?.dispose();
+    }
+  },
+);
 
 it("does not queue cancelled input into a newer running turn", async () => {
   const root = directory();

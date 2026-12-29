@@ -114,31 +114,36 @@ export async function standaloneSession(
     authPath: join(agentDir, "auth.json"),
     modelsPath: join(agentDir, "models.json"),
   });
-  for (const { id, native, config } of providers) {
-    if (native) modelRuntime.registerNativeProvider(native);
-    else if (config) modelRuntime.registerProvider(id, config);
+  try {
+    for (const { id, native, config } of providers) {
+      if (native) modelRuntime.registerNativeProvider(native);
+      else if (config) modelRuntime.registerProvider(id, config);
+    }
+    await resourceLoader.reload();
+    const errors = resourceLoader.getExtensions().errors;
+    if (errors.length)
+      throw new Error(
+        "Child extension loading failed: " +
+          errors.map((e) => e.path + ": " + e.error).join("; "),
+      );
+    const { session } = await createAgentSession({
+      cwd: input.cwd,
+      agentDir,
+      settingsManager,
+      resourceLoader,
+      modelRuntime,
+      tools: input.tools,
+      // Pi otherwise implicitly keeps MCP tools registered for nested execution.
+      excludeTools: input.tools.some((n) => n.startsWith("mcp__"))
+        ? []
+        : ["mcp__*"],
+      model: input.model,
+      thinkingLevel: input.thinkingLevel,
+      sessionManager: input.manager,
+    });
+    return session;
+  } catch (error) {
+    await modelRuntime.dispose?.();
+    throw error;
   }
-  await resourceLoader.reload();
-  const errors = resourceLoader.getExtensions().errors;
-  if (errors.length)
-    throw new Error(
-      "Child extension loading failed: " +
-        errors.map((e) => e.path + ": " + e.error).join("; "),
-    );
-  const { session } = await createAgentSession({
-    cwd: input.cwd,
-    agentDir,
-    settingsManager,
-    resourceLoader,
-    modelRuntime,
-    tools: input.tools,
-    // Pi otherwise implicitly keeps MCP tools registered for nested execution.
-    excludeTools: input.tools.some((n) => n.startsWith("mcp__"))
-      ? []
-      : ["mcp__*"],
-    model: input.model,
-    thinkingLevel: input.thinkingLevel,
-    sessionManager: input.manager,
-  });
-  return session;
 }

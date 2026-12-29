@@ -137,13 +137,6 @@ export async function createResearchSession(
     agentDir,
     { projectTrusted: options.projectTrusted },
   );
-  const runtime =
-    options.modelRuntime ??
-    (await ModelRuntime.create({
-      authPath: join(agentDir, "auth.json"),
-      modelsPath: join(agentDir, "models.json"),
-      allowModelNetwork: false,
-    }));
   const sessionDir = nativeSessionDir(options.cwd, agentDir);
   const forkSource = options.sessionRef ? null : options.forkSource;
   const manager = options.sessionRef
@@ -159,6 +152,16 @@ export async function createResearchSession(
     manager.appendCustomEntry(usageScopeType, {
       session_id: manager.getSessionId(),
     });
+  const runtime =
+    options.modelRuntime ??
+    (await ModelRuntime.create({
+      authPath: join(agentDir, "auth.json"),
+      modelsPath: join(agentDir, "models.json"),
+      allowModelNetwork: false,
+    }));
+  // Pi 1.11+ can drain credential writes. Injected runtimes belong to the caller.
+  const disposeRuntime = () =>
+    options.modelRuntime ? undefined : runtime.dispose?.();
   return inScope(async () => {
     const compactionErrors = new CompactionErrors(manager, options.signal);
     let unsubscribeCompaction: () => void = () => {};
@@ -458,6 +461,7 @@ export async function createResearchSession(
                   options.modelControl?.dispose();
                   unsubscribeCompaction();
                   result.session.dispose();
+                  await disposeRuntime();
                 }
               }
             })();
@@ -490,6 +494,13 @@ export async function createResearchSession(
         } catch (cleanupError) {
           diagnostics.push("Subagent cleanup: " + errorMessage(cleanupError));
         }
+      }
+      try {
+        await disposeRuntime();
+      } catch (cleanupError) {
+        diagnostics.push(
+          "Model runtime cleanup: " + errorMessage(cleanupError),
+        );
       }
       if (options.onInitializationFailure) {
         try {
