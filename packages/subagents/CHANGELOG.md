@@ -1,5 +1,9 @@
 # Subagents for Pi
 
+## [0.1.4]
+
+- On Pi 1.11 and later, standalone subagents release their model runtime on shutdown or startup failure. Host-provided runtimes remain available to other sessions.
+
 ## [0.1.3]
 
 - `subagent_stop` no longer sends a duplicate completion that could block a subsequent review. Manual stops still notify the parent.

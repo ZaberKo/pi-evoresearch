@@ -1,5 +1,9 @@
 # EvoResearch
 
+## [0.1.4]
+
+- Update the development and container builds to Pi 1.12.0. On Pi 1.11 and later, research sessions wait for pending credential writes before releasing their model runtime.
+
 ## [0.1.3]
 
 - Fix a duplicate stop notification that could block `request_review` after `subagent_stop` returned.
